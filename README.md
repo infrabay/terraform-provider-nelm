@@ -91,6 +91,10 @@ pre-1.0, so read the release notes before moving to a new minor version.
   [`test.yml`](.github/workflows/test.yml), kept current by Renovate).
   Migrating from `helm_release` needs 1.7 or later (`removed` and `import`
   blocks), or 1.8 or later for a `moved` block.
+- Or [OpenTofu](https://opentofu.org/docs/intro/install/): CI runs the same
+  acceptance tests, the `helm_release` migrations included, with the OpenTofu
+  release pinned in [`test.yml`](.github/workflows/test.yml). Older OpenTofu
+  releases are not tested.
 - [Go](https://go.dev/dl/) (matching the `go` directive in `go.mod`) — only
   to build the provider from source.
 
@@ -112,6 +116,7 @@ The Terraform Registry will render the same pages.
 make install     # build the binary and install it for dev_overrides
 make test        # gofmt, go vet, golangci-lint (if installed), go build, go test -race
 make testacc     # acceptance tests against a LOCAL cluster (NELM_TEST_KUBE_CONTEXT)
+make testacc-tofu  # the same acceptance tests driven by OpenTofu (tofu on PATH)
 ```
 
 A locally built provider is run through Terraform's `dev_overrides`, which

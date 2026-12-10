@@ -34,6 +34,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   v1.32 add no feature gates, and how they take over field managers is
   unchanged.
 
+### Fixed
+
+- A `moved` block from `helm_release` to `nelm_release` failed under
+  OpenTofu with `Unable to Move Resource State`: the provider accepted the
+  move only from `registry.terraform.io/hashicorp/helm`, while OpenTofu sends
+  the same provider as `registry.opentofu.org/hashicorp/helm`. CI now runs
+  the acceptance tests with OpenTofu as well as Terraform.
+
 ### Security
 
 - Built with OpenTelemetry for Go v1.47.0 (was v1.46.0, reached through

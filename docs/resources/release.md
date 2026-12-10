@@ -405,7 +405,7 @@ format is accepted.
 
 A release managed by `hashicorp/helm`'s `helm_release` can also be handed
 over with `moved { from = helm_release.x  to = nelm_release.x }`
-(Terraform 1.8+), which carries the `helm_release` inputs over as well; see
+(Terraform 1.8+ or OpenTofu 1.10+), which carries the `helm_release` inputs over as well; see
 the [migration guide](https://github.com/infrabay/terraform-provider-nelm/blob/main/docs/guides/migrating-from-helm_release.md).
 
 Import adopts an existing release with **zero conversion**, whether it

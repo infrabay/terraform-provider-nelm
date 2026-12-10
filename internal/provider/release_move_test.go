@@ -104,6 +104,27 @@ func TestMoveFromHelmRelease(t *testing.T) {
 	}
 
 	got := stateModel(t, context.Background(), resp.TargetState)
+	checkMovedHelmRelease(t, got)
+}
+
+// TestMoveFromHelmRelease_OpenTofu: OpenTofu sends hashicorp/helm's address
+// on its own registry; the same state moves the same way.
+func TestMoveFromHelmRelease_OpenTofu(t *testing.T) {
+	resp := runMove(t, helmProviderAddressOpenTofu, "helm_release", helmReleaseStateJSON)
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("unexpected errors: %v", resp.Diagnostics)
+	}
+
+	if resp.TargetState.Raw.IsNull() {
+		t.Fatal("mover skipped the OpenTofu source address")
+	}
+
+	checkMovedHelmRelease(t, stateModel(t, context.Background(), resp.TargetState))
+}
+
+// checkMovedHelmRelease checks the state moved from helmReleaseStateJSON.
+func checkMovedHelmRelease(t *testing.T, got releaseModel) {
+	t.Helper()
 
 	checks := []struct {
 		name      string
@@ -232,6 +253,8 @@ func TestMoveFromHelmRelease_OtherSourcesAreSkipped(t *testing.T) {
 	for _, src := range []struct{ provider, typ string }{
 		{"registry.terraform.io/hashicorp/kubernetes", "kubernetes_manifest"},
 		{"registry.terraform.io/example/helm", "helm_release"},
+		{"registry.opentofu.org/example/helm", "helm_release"},
+		{"registry.example.com/hashicorp/helm", "helm_release"},
 	} {
 		resp := runMove(t, src.provider, src.typ, helmReleaseStateJSON)
 

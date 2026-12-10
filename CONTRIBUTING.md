@@ -10,6 +10,7 @@ See [`DEVELOPMENT.md`](DEVELOPMENT.md) for the full setup. In short:
 make install     # build + install the binary for local dev_overrides use
 make test        # gofmt, go vet, go build ./..., go test -race ./...  (no cluster)
 make testacc     # acceptance tests against a local cluster (kube context "kind-nelm-acc" by default)
+make testacc-tofu  # the same acceptance tests driven by OpenTofu instead of Terraform
 ```
 
 `./gates.sh repo` runs the same checks CI does (plus `golangci-lint` if
