@@ -33,6 +33,10 @@ reinstalled. `helm_template` data sources are replaced separately; see
 - Terraform **1.7 or later** (`removed` blocks with
   `lifecycle { destroy = false }`, and `import` blocks); 1.8 or later for the
   [`moved` alternative](#alternative-a-moved-block-terraform-18).
+- Or OpenTofu: both recipes work the same way; the `moved` alternative
+  needs OpenTofu 1.10 or later (earlier releases cannot move state between
+  resource types). CI tests both with the OpenTofu release pinned in the
+  provider's `test.yml`; older releases are not tested.
 - Keep `hashicorp/helm` in `required_providers`, and its `provider "helm"`
   block, until the migration has been applied: the `helm_release` objects are
   still in the state while Terraform plans the handover.
@@ -175,7 +179,8 @@ module version (the `moved` alternative below avoids that).
 
 ## Alternative: a `moved` block (Terraform 1.8+)
 
-`nelm_release` also accepts a cross-provider move from `helm_release`:
+`nelm_release` also accepts a cross-provider move from `helm_release`
+(under OpenTofu as well):
 
 ```hcl
 moved {

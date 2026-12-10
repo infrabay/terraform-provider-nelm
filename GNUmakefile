@@ -34,6 +34,19 @@ testacc:
 	TF_ACC=1 NELM_TEST_KUBE_CONTEXT=$(NELM_TEST_KUBE_CONTEXT) \
 		go test -race -count=1 -timeout 30m ./internal/provider/...
 
+# testacc-tofu: the same suite driven by OpenTofu (`tofu` on PATH) instead of
+# Terraform. The in-process provider and the external providers the suite
+# downloads are addressed on registry.opentofu.org, OpenTofu's default
+# registry.
+.PHONY: testacc-tofu
+testacc-tofu:
+	@command -v tofu >/dev/null || { echo "testacc-tofu: tofu not found on PATH" >&2; exit 1; }
+	TF_ACC=1 NELM_TEST_KUBE_CONTEXT=$(NELM_TEST_KUBE_CONTEXT) \
+	TF_ACC_TERRAFORM_PATH="$$(command -v tofu)" \
+	TF_ACC_PROVIDER_HOST=registry.opentofu.org \
+	TF_ACC_PROVIDER_NAMESPACE=hashicorp \
+		go test -race -count=1 -timeout 30m ./internal/provider/...
+
 # e2e: manual, dev_overrides workflow against examples/basic — never run
 # unattended (e.g. in CI). See DEVELOPMENT.md for the full script
 # (build -> dev_overrides .tfrc -> plan/apply/import/destroy on a local

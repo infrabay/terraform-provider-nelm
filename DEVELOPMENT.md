@@ -60,7 +60,8 @@ all.
 
    Replace the path with `$(go env GOBIN)` (or `$(go env GOPATH)/bin` if
    `GOBIN` is unset) — the same directory `make install` copies the binary
-   into.
+   into. For OpenTofu, which also reads `TF_CLI_CONFIG_FILE`, the key is
+   `"registry.opentofu.org/infrabay/nelm"`.
 
 2. Export it before running Terraform:
 
@@ -102,10 +103,11 @@ invocation never activates.
 kind create cluster --name nelm-acc               # once: context "kind-nelm-acc"
 make testacc                                      # default: kube context "kind-nelm-acc" (as in CI)
 make testacc NELM_TEST_KUBE_CONTEXT=orbstack      # any other LOCAL context, e.g. OrbStack
+make testacc-tofu                                 # the same suite driven by OpenTofu (tofu on PATH)
 ```
 
-This exports `TF_ACC=1` and `NELM_TEST_KUBE_CONTEXT=<context>`. Test code
-additionally hard-fails (`t.Fatal`) unless that context exists in
+`make testacc` exports `TF_ACC=1` and `NELM_TEST_KUBE_CONTEXT=<context>`.
+Test code additionally hard-fails (`t.Fatal`) unless that context exists in
 `~/.kube/config` and its cluster's server host is exactly `127.0.0.1`, `::1`
 or `localhost` — a deliberate triple guard (explicit env pin with no default +
 context existence + explicit `kube_config_paths` and `kube_context` in every
@@ -128,6 +130,12 @@ provider and the `kubectl`/`helm` fixture helpers all read that one file
 them disagree about which cluster a context names; the context must therefore
 live in `~/.kube/config` (where OrbStack and kind write it by default).
 
+`make testacc-tofu` runs the same suite with the same guards, driven by
+OpenTofu: it points terraform-plugin-testing at `tofu`
+(`TF_ACC_TERRAFORM_PATH`) and addresses the in-process provider and the
+external providers the suite downloads on `registry.opentofu.org`
+(`TF_ACC_PROVIDER_HOST`), as OpenTofu does. CI runs the suite both ways.
+
 ## Continuous integration
 
 `.github/workflows/test.yml` runs on pull requests and pushes to `main`
@@ -148,8 +156,9 @@ live in `~/.kube/config` (where OrbStack and kind write it by default).
   `/private/tmp/...`);
 - `acceptance`: the acceptance suite against a
   [kind](https://kind.sigs.k8s.io/) cluster (`kind-nelm-acc` context), with
-  the Terraform release pinned in `test.yml` and the real helm CLI for the
-  out-of-band import fixture.
+  the real helm CLI for the out-of-band import fixture. It runs twice
+  (matrix `cli`): with the Terraform release and with the OpenTofu release
+  pinned in `test.yml`.
 
 A pull request that changes only `docs/` and top-level Markdown files
 (`CHANGELOG.md`, `CONTRACTS.md`, ...) runs only `docs`: the `changes` job
@@ -169,7 +178,9 @@ go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 ## Releasing
 
 Pushing a `vX.Y.Z` tag runs `.github/workflows/release.yml`. It first runs
-the whole test workflow against the tagged commit, then
+the whole test workflow against the tagged commit (both acceptance legs, so
+a release also needs OpenTofu's downloads and registry to be reachable),
+then
 [GoReleaser](https://goreleaser.com/) v2 (`.goreleaser.yml`) builds the
 binaries for every platform the Terraform Registry serves, one zip per
 platform, the Registry manifest and a GPG-signed `SHA256SUMS`, and publishes

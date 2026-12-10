@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
@@ -17,6 +18,15 @@ var _ resource.ResourceWithMoveState = &releaseResource{}
 // helmProviderAddress is hashicorp/helm's provider address as Terraform
 // sends it in a cross-provider move.
 const helmProviderAddress = "registry.terraform.io/hashicorp/helm"
+
+// helmProviderAddressOpenTofu is the same provider's address as OpenTofu
+// sends it: OpenTofu resolves hashicorp/helm on its own registry, which
+// serves builds of the same source (the opentofu/terraform-provider-helm
+// mirror of hashicorp's tags), so the state is the same.
+const helmProviderAddressOpenTofu = "registry.opentofu.org/hashicorp/helm"
+
+// helmProviderAddresses are the source addresses moveFromHelmRelease accepts.
+var helmProviderAddresses = []string{helmProviderAddress, helmProviderAddressOpenTofu}
 
 // helmReleaseState is the part of a hashicorp/helm helm_release state that
 // maps onto nelm_release. The attribute names and JSON shapes are the same in
@@ -48,7 +58,7 @@ type helmSetState struct {
 }
 
 // MoveState makes `moved { from = helm_release.x  to = nelm_release.x }`
-// (Terraform 1.8+) hand a release managed by hashicorp/helm over to
+// (Terraform 1.8+, OpenTofu) hand a release managed by hashicorp/helm over to
 // nelm_release in place: the same Helm release, nothing uninstalled or
 // reinstalled. The mapped state carries the release identity and the
 // helm_release inputs that have a nelm_release counterpart; the computed
@@ -61,14 +71,14 @@ func (r *releaseResource) MoveState(context.Context) []resource.StateMover {
 // moveFromHelmRelease is the helm_release StateMover. A move from any other
 // source is left alone (the framework then reports that no mover handles it).
 func moveFromHelmRelease(ctx context.Context, req resource.MoveStateRequest, resp *resource.MoveStateResponse) {
-	if req.SourceProviderAddress != helmProviderAddress || req.SourceTypeName != "helm_release" {
+	if !slices.Contains(helmProviderAddresses, req.SourceProviderAddress) || req.SourceTypeName != "helm_release" {
 		return
 	}
 
 	if req.SourceRawState == nil || req.SourceRawState.JSON == nil {
 		resp.Diagnostics.AddError(
 			"Unable to move helm_release state",
-			"Terraform sent no JSON state for the helm_release being moved.",
+			"No JSON state was sent for the helm_release being moved.",
 		)
 
 		return
