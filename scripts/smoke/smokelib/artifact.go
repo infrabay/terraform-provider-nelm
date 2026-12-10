@@ -46,9 +46,9 @@ func Decode(artifact *plan.PlanArtifact) *DecodedArtifact {
 // own plan.ReadPlanArtifact (no secretKey/secretWorkDir — CONTRACTS.md: no
 // SecretKey/WERF_SECRET_KEY anywhere in this codebase, werf secret values are
 // out of scope for v1). Production decodes only deployType and data.changes
-// (internal/nelmclient readPlanArtifact): nelm's reader fails on an artifact
-// in which any object's dry-run apply failed (issue #8), so a capture whose
-// plan hits one fails here.
+// (internal/nelmclient readPlanArtifact). Before nelm v1.31.2 nelm's reader
+// failed on an artifact in which any object's dry-run apply failed (issue #8,
+// werf/nelm#746).
 func ReadArtifact(ctx context.Context, path string) (*plan.PlanArtifact, error) {
 	artifact, err := plan.ReadPlanArtifact(ctx, path, "", "")
 	if err != nil {

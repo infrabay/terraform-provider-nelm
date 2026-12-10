@@ -57,12 +57,14 @@ const helmProviderFieldManagerPrefix = "terraform-provider-helm"
 // "helm", main-resource Update) are dropped instead of renamed. nelm's own
 // fix-up dry-runs that manifest under server-side apply to rebuild its
 // "helm"/Apply entry, and an apply that owns no field leaves none, so nelm
-// (through at least v1.30.4) fails the whole plan or install with "find apply
+// (through at least v1.32.0) fails the whole plan or install with "find apply
 // managed fields entry in dry-run result". Without a "helm"/Update entry nelm
 // skips that fix-up and simply takes the object over; there is nothing to
 // prune on an object whose manifest sets no field.
 //
-// This is a workaround for https://github.com/werf/nelm/issues/831. Once the
+// This is a workaround for https://github.com/werf/nelm/issues/831, fixed by
+// https://github.com/werf/nelm/pull/837 on nelm's main branch (2.x) but not in
+// 1.x as of v1.32.0. Once the
 // nelm version the provider builds on treats a dry-run result without an
 // Apply entry as an empty field set, remove it (newIdentityOnlyObjects,
 // identityOnlyObjects, isIdentityOnly, dropHelmUpdateEntries and the

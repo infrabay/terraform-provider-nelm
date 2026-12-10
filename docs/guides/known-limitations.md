@@ -227,7 +227,13 @@ limitations and its differences from `helm_template` are in
   the object untouched. A `keep` / `skip-delete` resource removed from the
   chart, or left behind by a destroy, stays in the cluster (as with
   `helm.sh/resource-policy: keep`); its key stays in state until the next
-  refresh drops it. An invalid policy value fails the plan.
+  refresh drops it. An invalid policy value fails the plan. A change Nelm
+  classifies as immutable (since Nelm 1.31.1 this includes a StatefulSet's
+  `volumeClaimTemplates`, a PVC's spec, a Service's `clusterIP` and a
+  RoleBinding's `roleRef`, besides fields reported as `field is immutable`)
+  is skipped only by `skip-recreate`: with `skip-update` alone it fails the
+  plan, or recreates the object under
+  `werf.io/delete-policy: before-creation-if-immutable`.
 
 - **Secret redaction placeholders embed a truncated unsalted SHA-256 and the
   value's byte length.** This holds for `Secret` data and for scrubbed
@@ -609,7 +615,7 @@ and
   stay live, and no diff shows them.
 
 - **An object whose manifest sets nothing but its name and namespace breaks
-  nelm's Helm 3 hand-over.** nelm (through at least v1.30.4) rebuilds `helm`'s
+  nelm's Helm 3 hand-over.** nelm (through at least v1.32.0) rebuilds `helm`'s
   ownership from a server-side dry-run apply of the previous manifest, and an
   apply of identity fields owns nothing, so the dry-run returns no `helm`
   Apply entry and nelm fails the whole plan or install with `find apply
@@ -623,7 +629,9 @@ and
   -n <namespace> patch serviceaccount <name> --type=merge -p
   '{"metadata":{"managedFields":[{}]}}'`. An object with nothing to own has
   nothing to prune, so nothing is lost. Tracked upstream in
-  [werf/nelm#831](https://github.com/werf/nelm/issues/831).
+  [werf/nelm#831](https://github.com/werf/nelm/issues/831), fixed on nelm's
+  main branch (2.x, after v2.4.0) by
+  [werf/nelm#837](https://github.com/werf/nelm/pull/837), not in nelm 1.x.
 
 ## Values precedence
 

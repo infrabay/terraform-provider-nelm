@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Built on Nelm v1.32.0 (was v1.30.4), Nelm's current stable channel.
+  A change the API server refuses to make in place on a StatefulSet (for
+  example `volumeClaimTemplates` or `podManagementPolicy`), a
+  PersistentVolumeClaim or PersistentVolume, a Service's `clusterIP`,
+  `ipFamilies` or `loadBalancerClass`, a RoleBinding's or
+  ClusterRoleBinding's `roleRef`, a StorageClass, a PriorityClass or a Pod
+  now fails the plan of an update with `immutable fields change in
+  resource ...` (the apply, with `diff_mode = "none"`), as a Deployment
+  `selector` change already did; before, it was planned as a blind apply
+  and failed at apply. With
+  `werf.io/delete-policy: before-creation-if-immutable` such an object is
+  deleted and created again instead (a PersistentVolumeClaim with its
+  data). Such a change is skipped only by
+  `werf.io/resource-policy: skip-recreate` now: `skip-update` and
+  `skip-create`, which used to skip it silently, no longer do. Readiness
+  tracking could report a just-updated Deployment ready before its rollout
+  had finished; it now waits for the rollout, and it no longer keeps its
+  informers and their caches alive after an apply, so memory no longer
+  grows with every release applied in one run. A chart published by werf
+  v3 or Nelm v2 (with a `.werf-data/metadata.yaml`, also in a dependency
+  under `charts/`) is refused, by `nelm_release` and `nelm_template` alike,
+  instead of being deployed without its publish-time values. Nelm v1.31 and
+  v1.32 add no feature gates, and how they take over field managers is
+  unchanged.
+
 ### Security
 
 - Built with OpenTelemetry for Go v1.47.0 (was v1.46.0, reached through

@@ -297,8 +297,8 @@ func cleanupPlannerFixtures(t *testing.T, namespace string, clusterScoped ...str
 // plan of an existing release by an identity that may read but not patch the
 // chart's ClusterRole and ClusterRoleBinding (GKE IAM roles/editor) failed
 // with "read plan artifact: decode artifact data json: ... dryApplyErr of
-// type error", because nelm's plan artifact cannot carry a dry-run apply
-// error back. The plan must instead succeed: nelm plans those objects as a
+// type error", because nelm's plan artifact could not carry a dry-run apply
+// error back before nelm v1.31.2. The plan must instead succeed: nelm plans those objects as a
 // blind apply (a warning carrying the forbidden error), and since the
 // rendered objects equal the live ones the plan has no changes.
 func TestAccReleaseResource_planWithoutClusterRBACPatch(t *testing.T) {
