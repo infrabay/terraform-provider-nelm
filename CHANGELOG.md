@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Built with OpenTelemetry for Go v1.47.0 (was v1.46.0, reached through
+  Nelm's Helm registry client and containerd) for GO-2026-6974, and with
+  `github.com/gorilla/websocket` at commit `e064f32e3674` (was v1.5.3,
+  reached through Nelm's Kubernetes client) for GO-2026-6278. No tagged
+  websocket release has that fix (v1.5.3 is the latest); Kubernetes pins
+  the same commit since client-go v0.33.
+
 ## [0.2.1] - 2026-11-17
 
 ### Changed
