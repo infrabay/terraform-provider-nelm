@@ -52,8 +52,7 @@
       ],
       "automerge": false,
       "prBodyNotes": [
-        "⚠️ Check [werf/nelm#831](https://github.com/werf/nelm/issues/831): if this nelm version includes its fix, remove the identity-only hand-over workaround (see `HandOverHelmProviderFieldManagers` in `internal/nelmclient/fieldmanagers.go`) and its entry in `docs/guides/known-limitations.md`.",
-        "ℹ️ [werf/nelm#746](https://github.com/werf/nelm/issues/746) is fixed in nelm v1.31.2: once this bump is v1.31.2 or later, `readPlanArtifact` in `internal/nelmclient/planartifact.go` can be replaced with nelm's `plan.ReadPlanArtifact`."
+        "⚠️ Check [werf/nelm#831](https://github.com/werf/nelm/issues/831) (fixed by werf/nelm#837 on nelm main/2.x only): if this 1.x version includes a backport of that fix, remove the identity-only hand-over workaround (see `HandOverHelmProviderFieldManagers` in `internal/nelmclient/fieldmanagers.go`) and its entry in `docs/guides/known-limitations.md`."
       ],
       "postUpgradeTasks": {
         "commands": [

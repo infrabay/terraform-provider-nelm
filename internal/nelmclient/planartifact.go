@@ -39,19 +39,20 @@ type planArtifactData struct {
 
 // readPlanArtifact reads back what Plan needs from the plan artifact
 // action.ReleasePlanInstall wrote at path: the deploy type and the planned
-// resource changes. It replaces nelm's plan.ReadPlanArtifact, which decodes
-// the whole plan.PlanArtifactData and cannot read an artifact in which the
-// dry-run apply of any object failed (issue #8): nelm writes that error into
-// installableResourceInfos[].dryApplyErr, an error interface it marshals as
-// a JSON object and cannot unmarshal again. Plan does not need it: nelm
-// plans such an object as a "blind apply" whose change carries the error in
-// Reason. So everything but deployType and data.changes is skipped without
-// being decoded into nelm's types, and unknown fields are ignored.
+// resource changes. It is used instead of nelm's plan.ReadPlanArtifact, which
+// decodes the whole plan.PlanArtifactData: before nelm v1.31.2 it could not
+// read an artifact in which the dry-run apply of any object failed (issue #8,
+// https://github.com/werf/nelm/issues/746), because nelm wrote that error into
+// installableResourceInfos[].dryApplyErr as a JSON object it could not
+// unmarshal again. Plan does not need any of that: nelm plans such an object
+// as a "blind apply" whose change carries the error in Reason. So everything
+// but deployType and data.changes is skipped without being decoded into
+// nelm's types, and unknown fields are ignored: a field elsewhere in the
+// artifact that nelm cannot read back cannot break a plan again.
 //
-// nelm fixed the round trip in v1.31.2 (https://github.com/werf/nelm/issues/746).
-// Once the provider builds on a stable nelm v1.31.2 or later, this reader can
-// be replaced with plan.ReadPlanArtifact; keep the tests that feed it an
-// artifact with a dry-run apply error.
+// On nelm 2.x this reader can go: action.ReleasePlanInstall returns the plan
+// artifact in memory there (https://github.com/werf/nelm/pull/586), so Plan
+// needs no artifact file at all.
 func readPlanArtifact(path string) (*PlanResult, error) {
 	file, err := os.Open(path)
 	if err != nil {

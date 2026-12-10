@@ -10,7 +10,6 @@ import (
 	"maps"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -207,20 +206,18 @@ func vpaObjects() []*unstructured.Unstructured {
 	}
 }
 
-// issue8Err is the error nelm's own plan.ReadPlanArtifact fails with on an
-// artifact in which any object's dry-run apply failed.
-var issue8Err = regexp.MustCompile(`^decode artifact data json: json: cannot unmarshal object into Go struct field PlanArtifactData\.installableResourceInfos\.\d+\.dryApplyErr of type error$`)
-
 // TestPlanArtifact_DryApplyErrorIssue8 is the regression test for issue #8:
 // when nelm's dry-run server-side apply of an existing object fails (here an
 // RBAC forbidden on clusterroles/clusterrolebindings), nelm plans the object
-// as a "blind apply" carrying the error in ResourceChange.Reason, and writes
-// the error value itself into the artifact's
-// installableResourceInfos[].dryApplyErr — as a JSON object nelm's own
-// plan.ReadPlanArtifact cannot decode back into an error interface. Plan
-// failed with "read plan artifact: decode artifact data json: ..."; it now
-// reads the artifact with readPlanArtifact, which never decodes
-// installableResourceInfos.
+// as a "blind apply" carrying the error in ResourceChange.Reason. Before
+// nelm v1.31.2 it also wrote the error value itself into the artifact's
+// installableResourceInfos[].dryApplyErr, as a JSON object nelm's own
+// plan.ReadPlanArtifact could not decode back into an error interface
+// (werf/nelm#746; since then the field is not serialized, so this test's
+// artifact no longer carries it: TestDecodePlanArtifact covers a field nelm
+// cannot read back). Plan failed with "read plan artifact: decode artifact
+// data json: ..."; it reads the artifact with readPlanArtifact, which never
+// decodes installableResourceInfos.
 func TestPlanArtifact_DryApplyErrorIssue8(t *testing.T) {
 	path, infos := writeNelmPlanArtifact(t, vpaObjects(), vpaObjects(), "clusterroles", "clusterrolebindings")
 
@@ -244,18 +241,24 @@ func TestPlanArtifact_DryApplyErrorIssue8(t *testing.T) {
 		t.Fatalf("precondition: %d objects' dry-run apply failed, want 2 (the ClusterRole and the ClusterRoleBinding)", len(wantReasons))
 	}
 
-	// nelm's own reader still fails on it. When this starts to pass, werf/nelm
-	// has fixed the DryApplyErr serialization upstream: readPlanArtifact may
-	// then be dropped for plan.ReadPlanArtifact again (update this test).
-	if _, err := plan.ReadPlanArtifact(context.Background(), path, "", ""); err == nil {
-		t.Errorf("nelm's plan.ReadPlanArtifact now reads an artifact with a dry-apply error (issue #8 fixed upstream?)")
-	} else if !issue8Err.MatchString(err.Error()) {
-		t.Errorf("nelm's plan.ReadPlanArtifact error = %v, want one matching %s (issue #8)", err, issue8Err)
-	}
-
 	res, err := readPlanArtifact(path)
 	if err != nil {
 		t.Fatalf("readPlanArtifact: %v", err)
+	}
+
+	// Since nelm v1.31.2 (werf/nelm#746) nelm's own reader reads such an
+	// artifact too; it must find the same changes as readPlanArtifact.
+	nelmArtifact, err := plan.ReadPlanArtifact(context.Background(), path, "", "")
+	if err != nil {
+		t.Fatalf("nelm's plan.ReadPlanArtifact: %v", err)
+	}
+
+	if got, want := string(nelmArtifact.DeployType), res.DeployType; got != want {
+		t.Errorf("nelm's reader: DeployType = %q, readPlanArtifact: %q", got, want)
+	}
+
+	if !reflect.DeepEqual(nelmArtifact.Data.Changes, res.Changes) {
+		t.Errorf("nelm's reader and readPlanArtifact decode different changes:\nnelm: %s\nours: %s", mustJSON(t, nelmArtifact.Data.Changes), mustJSON(t, res.Changes))
 	}
 
 	if res.DeployType != DeployTypeUpgrade {

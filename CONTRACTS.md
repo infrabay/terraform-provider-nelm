@@ -173,19 +173,22 @@ through.
 
 `Plan` reads the plan artifact `action.ReleasePlanInstall` writes with its
 own reader (`readPlanArtifact`, `planartifact.go`), never
-`plan.ReadPlanArtifact`. Nelm cannot read back an artifact in which the
-dry-run apply of any object failed: it writes that error into
-`installableResourceInfos[].dryApplyErr`, an `error` it marshals as a JSON
-object and cannot unmarshal (issue #8). The error is already in the
-object's "blind apply" change (`Reason`), so the reader decodes only
-`deployType` and `data.changes` and skips the rest of the artifact
-undecoded, unknown fields included. It follows Nelm's format (gzip, scheme
-`apiVersion` `v1`, the data as the JSON string `dataRaw`) and refuses an
-artifact it cannot read correctly (another scheme, an encrypted artifact,
-no `deployType` or `changes` field) instead of planning no changes.
+`plan.ReadPlanArtifact`. Before v1.31.2 Nelm could not read back an artifact
+in which the dry-run apply of any object failed: it wrote that error into
+`installableResourceInfos[].dryApplyErr`, an `error` it marshalled as a JSON
+object and could not unmarshal (issue #8, werf/nelm#746). The error is
+already in the object's "blind apply" change (`Reason`), so the reader
+decodes only `deployType` and `data.changes` and skips the rest of the
+artifact undecoded, unknown fields included: a field Nelm cannot read back
+elsewhere in the artifact cannot break a plan. It follows Nelm's format
+(gzip, scheme `apiVersion` `v1`, the data as the JSON string `dataRaw`)
+and refuses an artifact it cannot read correctly (another scheme, an
+encrypted artifact, no `deployType` or `changes` field) instead of planning
+no changes.
 `TestPlanArtifactFormat` pins the field names and types it relies on
 against Nelm's `plan.PlanArtifact` / `plan.PlanArtifactData` and must pass
-on every Nelm upgrade.
+on every Nelm upgrade. On Nelm 2.x `action.ReleasePlanInstall` returns the
+artifact in memory (werf/nelm#586), and the reader can go.
 
 ## Seam 2 — `internal/planconv` consumed by both sides of the diff
 

@@ -314,7 +314,11 @@ func (c *Client) Install(ctx context.Context, spec ReleaseSpec, timeout time.Dur
 		Timeout:                 timeout,
 	}
 
-	if err := action.ReleaseInstall(ctx, spec.Name, spec.Namespace, opts); err != nil {
+	// The install result (release revision, status, rendered resources) is not
+	// used: the caller re-reads the release from the cluster after every
+	// install (refreshedRelease in release_crud.go). Non-critical errors still
+	// fail the apply even though nelm v1.31.0+ returns a result with them.
+	if _, err := action.ReleaseInstall(ctx, spec.Name, spec.Namespace, opts); err != nil {
 		return tailErr(fmt.Errorf("release install: %w", redactManifestErr(err)), buf)
 	}
 
