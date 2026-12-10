@@ -408,6 +408,15 @@ limitations and its differences from `helm_template` are in
   [Pending releases](https://github.com/infrabay/terraform-provider-nelm/blob/main/docs/resources/release.md#pending-releases-helms-release-lock)
   for manual recovery.
 
+- **Objects dropped from the chart can stay behind after a failed or
+  pending revision.** Nelm deletes what the new chart no longer renders by
+  comparing it with the last revision only. If that revision is `failed`
+  or `pending-*` (an apply failed before its deletions ran, or was
+  interrupted), an object only the last `deployed` revision had is never
+  deleted, neither by the next apply nor by a destroy
+  ([werf/nelm#792](https://github.com/werf/nelm/pull/792)). Delete it by
+  hand. Fixed in Nelm 2.4.0; not backported to Nelm 1.x.
+
 - **A replacement's plan does not show the new release's objects.** The
   create half of a taint, `-replace` or `release_storage_driver` change —
   and of a `name`/`namespace` change whose objects collide with the old
@@ -492,6 +501,19 @@ limitations and its differences from `helm_template` are in
 
 ## Release history
 
+- **A deploy can fail at the very end if the history holds more than one
+  `deployed` revision.** Such a history is left over from Helm rollbacks,
+  parallel runs or older tooling. When `release_history_limit` prunes the
+  older `deployed` revision while Nelm creates the new one (at most 10
+  revisions are kept when it is not set), the apply fails
+  with `update release ... release: not found` after every object was
+  applied, and `auto_rollback` can then roll back a good deploy
+  ([werf/nelm#841](https://github.com/werf/nelm/pull/841)). Check with
+  `helm history`; a `release_history_limit` above the number of stored
+  revisions avoids the pruning, and once one apply has succeeded with it
+  (superseding the older `deployed` revisions) the limit can go back. Fixed
+  in Nelm 2.4.0; not backported to Nelm 1.x.
+
 - **Nelm writes no revision description and rewrites timestamps.**
   Revisions Nelm writes have an empty DESCRIPTION in `helm history`, where
   Helm writes `Install complete`, `Upgrade complete`, `Rollback to N` or the
@@ -570,6 +592,35 @@ and
   awaited, while a post-install hook without a `hook-succeeded` delete
   policy is not. Untracked resources cannot fail the apply, so
   `auto_rollback` does not trigger for them.
+
+- **`wait = false` can crash the provider when the deploy fails.** With
+  `wait = false` Nelm drops the readiness check of an object no later
+  deploy step waits for, a post-install hook for example. If Nelm deletes
+  that object when the deploy fails (a hook with
+  `helm.sh/hook-delete-policy: hook-failed`, or `werf.io/delete-policy:
+  failed`) and not when it succeeds, a deploy that fails (or runs out of
+  `timeouts`) makes Nelm panic while it plans the cleanup
+  ([werf/nelm#848](https://github.com/werf/nelm/pull/848)). The panic
+  happens in a Nelm goroutine the provider cannot recover: the plugin
+  crashes and the release stays `pending-install`/`pending-upgrade` (see
+  the pending-release lock above). With `auto_rollback`, a rollback that
+  fails can crash the same way on such objects of the revision it restores
+  and leave the release `pending-rollback`; changing the chart does not
+  change that stored revision. The plan warns when
+  `wait = false` meets such an object in the chart, also when Nelm would
+  still track it; it does not check the revision a rollback restores, nor
+  warn when the diff is computed at apply (`diff_mode = "none"`, unknown
+  values, an unreachable cluster). Set `wait = true`
+  or drop the failed delete policy. Fixed upstream, expected in Nelm 2.5.0;
+  not backported to Nelm 1.x.
+
+- **`auto_rollback` does not roll back after a rejected apply.** When the
+  API server refuses an object during the deploy (an admission webhook or
+  policy such as Kyverno, a ResourceQuota, an API timeout), the rollback
+  fails too: Nelm's client cached the failed write and returns that error
+  instead of reading the object, so the release stays `failed` on the new
+  revision ([werf/nelm#845](https://github.com/werf/nelm/pull/845)). Fixed
+  in Nelm 2.4.0; not backported to Nelm 1.x.
 
 - **`OnDelete` StatefulSets block the apply until their pods are deleted
   by hand.** Helm skips readiness checks for `updateStrategy: OnDelete`;

@@ -949,6 +949,10 @@ else:
   Deployment is reported `deployed`, and `auto_rollback` has nothing to
   react to. Errors that are not readiness failures (the API server
   rejecting a manifest, a tracked hook failing) still fail the apply.
+- On Nelm 1.x, if such a failure hits a chart with an untracked object
+  Nelm deletes on failure (a `hook-failed` delete policy), Nelm panics and
+  the provider crashes; the plan warns about it. See
+  [Known limitations](https://github.com/infrabay/terraform-provider-nelm/blob/main/docs/guides/known-limitations.md).
 
 Per-resource overrides are annotations on the rendered manifest, set
 through the chart's templates or values:
