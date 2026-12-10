@@ -481,6 +481,23 @@ func (r *releaseResource) ModifyPlan(ctx context.Context, req resource.ModifyPla
 		return
 	}
 
+	// werf/nelm#848: with wait = false, a failed deploy can crash the
+	// provider on an object Nelm deletes on failure. Every return from here
+	// on warns about it, the degraded plans below (6c', 6d) included, unless
+	// the plan failed or plans no deploy (deployRuns, from
+	// releaseWillReinstall below): a deploy that does not run cannot fail.
+	deployRuns := true
+
+	if plan.Wait.Equal(types.BoolValue(false)) {
+		noWaitWarning := failedDeleteNoWaitWarning(renderObjs, ns, plan.scrubSensitive)
+
+		defer func() {
+			if deployRuns && !resp.Diagnostics.HasError() {
+				resp.Diagnostics.Append(noWaitWarning...)
+			}
+		}()
+	}
+
 	// Kinds the cluster does not serve yet are scoped from the CRDs the chart
 	// itself renders; a kind that still has to be guessed is handled in 6d.
 	scoper := planconv.NewRenderScoper(renderObjs, r.client)
@@ -679,6 +696,7 @@ func (r *releaseResource) ModifyPlan(ctx context.Context, req resource.ModifyPla
 	}
 
 	reinstall := releaseWillReinstall(plan, priorState, planned, prior, createPlan)
+	deployRuns = reinstall
 
 	unknownKeys := map[string]bool{}
 

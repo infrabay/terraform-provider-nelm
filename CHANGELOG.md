@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A plan with `wait = false` warns when the chart renders an object Nelm
+  deletes when the deploy fails and not when it succeeds (a hook with
+  `helm.sh/hook-delete-policy: hook-failed`, or `werf.io/delete-policy:
+  failed`): if such a deploy fails, Nelm can panic and crash the provider,
+  leaving the release `pending-install` or `pending-upgrade`
+  ([werf/nelm#848](https://github.com/werf/nelm/pull/848), not fixed in
+  Nelm 1.x). The known limitations also list three other Nelm 1.x bugs
+  fixed only in Nelm 2.x: `auto_rollback` after a rejected apply
+  (werf/nelm#845), objects left behind after a failed or pending revision
+  (werf/nelm#792), and a deploy failing when the history holds more than
+  one `deployed` revision (werf/nelm#841).
+
 ### Changed
 
 - Built on Nelm v1.32.0 (was v1.30.4), Nelm's current stable channel.
