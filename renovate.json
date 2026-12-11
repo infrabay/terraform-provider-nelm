@@ -53,7 +53,8 @@
       ],
       "automerge": false,
       "prBodyNotes": [
-        "⚠️ Check [werf/nelm#831](https://github.com/werf/nelm/issues/831) (fixed by werf/nelm#837 on nelm main/2.x only): if this 1.x version includes a backport of that fix, remove the identity-only hand-over workaround (see `HandOverHelmProviderFieldManagers` in `internal/nelmclient/fieldmanagers.go`) and its entry in `docs/guides/known-limitations.md`."
+        "⚠️ Check [werf/nelm#831](https://github.com/werf/nelm/issues/831) (fixed by werf/nelm#837 on nelm main/2.x only): if this 1.x version includes a backport of that fix, remove the identity-only hand-over workaround (see `HandOverHelmProviderFieldManagers` in `internal/nelmclient/fieldmanagers.go`) and its entry in `docs/guides/known-limitations.md`.",
+        "⚠️ Check [werf/nelm#858](https://github.com/werf/nelm/issues/858) (a CustomResourceDefinition or Namespace with a `succeeded` delete policy makes nelm panic; not fixed in v1.32.0): if this version includes the fix, remove the entry \"A CRD or Namespace with a `succeeded` delete policy crashes the provider\" from `docs/guides/known-limitations.md`; if it does not, update its last sentence (the versions that panic, and whether a fix exists upstream)."
       ],
       "postUpgradeTasks": {
         "commands": [
