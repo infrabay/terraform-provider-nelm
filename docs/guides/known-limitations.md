@@ -329,6 +329,29 @@ limitations and its differences from `helm_template` are in
   chart's render, which includes `crds/`; the first refresh after the apply
   drops them again. Cosmetic.
 
+- **A CRD or Namespace with a `succeeded` delete policy crashes the
+  provider.** A chart object of kind CustomResourceDefinition or Namespace
+  with `werf.io/delete-policy: succeeded`, or a hook of that kind with
+  `helm.sh/hook-delete-policy: hook-succeeded` that runs on this install or
+  upgrade, makes Nelm panic while it builds the plan: Nelm moves these kinds
+  to its `pre-pre-install` stage, which has no cleanup stage
+  ([werf/nelm#858](https://github.com/werf/nelm/issues/858)). The panic
+  happens in a Nelm goroutine the provider cannot recover, so the plugin
+  crashes at plan, or at apply when the plan did not run Nelm (`diff_mode =
+  "none"`, unknown values, an unreachable cluster). No chart object is
+  created or changed (beyond the field-manager clean-up described in
+  "`terraform plan` writes to the cluster") and no release revision is
+  written, so nothing stays locked or pending; a crash at apply can leave
+  the release namespace and Nelm's `werf-synchronization` ConfigMap behind
+  if Nelm had to create them. Helm accepts the hook form: it never deletes a
+  CRD hook, and deletes a Namespace hook once all hooks of its event have
+  succeeded. Remove the delete policy from those objects, or add
+  `helm.sh/resource-policy: keep` to them, and apply again. A scratch
+  Namespace that only hook Jobs use is then no longer deleted: delete it by
+  hand or from a later hook Job, or run the Jobs in the release namespace.
+  Nelm 2.4.0, which the provider is built on, panics; werf/nelm#858 is
+  open, with no fix proposed yet.
+
 - **Dependencies that are not vendored are downloaded by Nelm's chart
   loader.** For a local chart directory with a `Chart.lock` or
   `requirements.lock`, every dependency the lock lists from an `https://`

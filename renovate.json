@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Extends the org preset local>infrabay/renovate (grouped Go minor/patch and GitHub Actions updates, pinned action digests, and the `# renovate:`-annotated *_VERSION tool pins in the workflows: golangci-lint, govulncheck, tfplugindocs). This file adds the nelm rules: github.com/werf/nelm/v2 follows the STABLE channel of nelm's trdl group \"2\" (not the Go proxy's latest, which is effectively alpha), k8s.io/* move only in lockstep with nelm, and custom-manager go.mod bumps run `go mod tidy` with a Go installed on demand (postUpgradeTasks need the self-hosted Renovate in infrabay/renovate, which allows exactly that command).",
+  "description": "Extends the org preset local>infrabay/renovate (grouped Go minor/patch and GitHub Actions updates, pinned action digests, and the `# renovate:`-annotated *_VERSION tool pins in the workflows: golangci-lint, govulncheck, tfplugindocs). This file adds the nelm rules: github.com/werf/nelm/v2 follows the STABLE channel of nelm's trdl group \"2\" (not the Go proxy's latest, which is effectively alpha), k8s.io/* and github.com/werf/kubedog get no standalone updates (a nelm bump moves them through go mod tidy), and custom-manager go.mod bumps run `go mod tidy` with a Go installed on demand (postUpgradeTasks need the self-hosted Renovate in infrabay/renovate, which allows exactly that command).",
   "extends": [
     "local>infrabay/renovate"
   ],
@@ -30,13 +30,14 @@
   ],
   "packageRules": [
     {
-      "description": "gomod manager must NOT touch nelm (the proxy's latest is the alpha channel; the custom manager above owns it) nor the k8s.io modules (transitively pinned by nelm, lockstep-only)",
+      "description": "gomod manager must NOT touch nelm (the proxy's latest is the alpha channel; the custom manager above owns it) nor the k8s.io modules and kubedog (pinned by nelm; a nelm bump moves them through go mod tidy). kubedog follows nelm's pin: a Renovate digest update tracks the head of kubedog's default branch (the nelm 2.x line), which moves past the commit nelm pins between nelm releases, and because the higher requirement wins, go.mod would then stay ahead of nelm's pin through later nelm bumps until nelm catches up",
       "matchManagers": [
         "gomod"
       ],
       "matchPackageNames": [
         "github.com/werf/nelm",
         "github.com/werf/nelm/v2",
+        "github.com/werf/kubedog",
         "k8s.io/**",
         "sigs.k8s.io/**"
       ],

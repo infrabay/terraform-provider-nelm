@@ -21,7 +21,7 @@ env:
   # renovate: datasource=github-releases depName=golangci/golangci-lint
   GOLANGCI_LINT_VERSION: v2.16.0
   # renovate: datasource=go depName=golang.org/x/vuln
-  GOVULNCHECK_VERSION: v1.10.0
+  GOVULNCHECK_VERSION: v1.11.0
   # renovate: datasource=go depName=github.com/hashicorp/terraform-plugin-docs
   TFPLUGINDOCS_VERSION: v0.25.0
 
@@ -123,16 +123,10 @@ jobs:
           cache: true
       # Lists every vulnerability the provider's code can reach and fails on
       # those that have a fixed version to move to. A finding without a fixed
-      # version (none today) is listed but cannot fail the job: no upgrade
-      # would fix it.
-      #
-      # no_fix_osv holds the OSV IDs whose fixed version deletes the
-      # vulnerable package instead of patching it, so no upgrade fixes them
-      # while a dependency imports that package. They are matched by ID, so a
-      # new advisory against the same package still fails the job. Empty
-      # today: GO-2026-5932 (golang.org/x/crypto/openpgp is unmaintained) was
-      # listed while Nelm v1's Helm provenance code imported that package;
-      # Nelm v2 uses github.com/ProtonMail/go-crypto/openpgp instead.
+      # version is listed but cannot fail the job: no upgrade would fix it.
+      # None is reachable today. GO-2026-5932 (golang.org/x/crypto/openpgp is
+      # unmaintained), which Nelm v1's Helm provenance code reached, no longer
+      # applies: Nelm v2 uses github.com/ProtonMail/go-crypto/openpgp instead.
       - name: govulncheck
         shell: bash
         run: |
@@ -140,13 +134,7 @@ jobs:
           jq -r 'select(.finding.trace[0].function != null) | .finding
             | "\(.osv) \(.trace[0].module)@\(.trace[0].version) fixed in: \(.fixed_version // "none")"' \
             govulncheck.json | sort -u | tee reachable.txt
-          no_fix_osv=()
-          actionable=$(grep -v 'fixed in: none$' reachable.txt || true)
-          for osv in "${no_fix_osv[@]}"; do
-            actionable=$(grep -v "^${osv} " <<<"${actionable}" || true)
-          done
-          if [ -n "${actionable}" ]; then
-            echo "${actionable}"
+          if grep -v 'fixed in: none$' reachable.txt; then
             echo "::error::reachable vulnerabilities with a fixed version (above): upgrade those modules"
             exit 1
           fi

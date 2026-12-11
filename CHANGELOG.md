@@ -218,14 +218,18 @@ version and 0.2.1, and review the first plan of each release.
 
 - Built with Go 1.27.5 and with dependency versions above those Nelm v2.4.0
   requires: OpenTelemetry for Go v1.47.0 (Nelm requires v1.42.0),
-  `golang.org/x/net` v0.60.0, `golang.org/x/crypto` v0.57.0, gRPC v1.83.2,
+  `golang.org/x/net` v0.64.0 and the other `golang.org/x` modules that move
+  up with it (`golang.org/x/crypto` v0.60.0), gRPC v1.83.2,
   `oras.land/oras-go/v2` v2.6.2 and `github.com/klauspost/compress`
-  v1.20.2, so govulncheck finds no reachable vulnerability (GO-2026-6974 in
-  OpenTelemetry, fixed in the unreleased Nelm v1.32.0 build, included).
-  `github.com/gorilla/websocket` (GO-2026-6278; the unreleased Nelm v1.32.0
-  build used commit `e064f32e3674`, as Kubernetes does since client-go
-  v0.33) and `golang.org/x/crypto/openpgp` (GO-2026-5932) are no longer
-  imported.
+  v1.20.2, so govulncheck finds no reachable vulnerability. That includes
+  GO-2026-6974 in OpenTelemetry and GO-2026-7051 in x/net (reached through
+  the Terraform plugin libraries' provider address parsing), both also
+  fixed in the unreleased Nelm v1.32.0 build. `github.com/gorilla/websocket`
+  (GO-2026-6278; the unreleased Nelm v1.32.0 build used commit
+  `e064f32e3674`, as Kubernetes does since client-go v0.33),
+  `github.com/docker/docker` (GO-2026-7067; that build used commit
+  `250d0dd1b699` on its 25.0 branch) and `golang.org/x/crypto/openpgp`
+  (GO-2026-5932) are no longer imported.
 
 ## [0.2.1] - 2026-11-17
 
