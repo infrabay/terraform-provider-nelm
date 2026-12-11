@@ -64,6 +64,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reached through Nelm's Kubernetes client) for GO-2026-6278. No tagged
   websocket release has that fix (v1.5.3 is the latest); Kubernetes pins
   the same commit since client-go v0.33.
+- Built with `golang.org/x/net` v0.64.0 (was v0.60.0, reached through
+  the Terraform plugin libraries' provider address parsing) for
+  GO-2026-7051, and with `github.com/docker/docker` at commit
+  `250d0dd1b699` on its 25.0 branch (was v25.0.13, reached through Nelm
+  and its Helm registry client) for GO-2026-7067, a Docker daemon issue the
+  provider does not run code for but which govulncheck reports for the
+  whole module. No tagged 25.0 release has that fix (v25.0.18 is the
+  latest). The other `golang.org/x` modules move up with x/net;
+  `golang.org/x/crypto` v0.60.0 no longer contains `openpgp`, which Nelm's
+  Helm provenance code now gets from the deprecated
+  `golang.org/x/crypto/openpgp` module.
 
 ## [0.2.1] - 2026-11-17
 
