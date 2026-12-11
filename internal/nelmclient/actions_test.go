@@ -8,12 +8,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/werf/nelm/pkg/common"
-	"github.com/werf/nelm/pkg/kube/fake"
-	nelmlog "github.com/werf/nelm/pkg/log"
-	"github.com/werf/nelm/pkg/plan"
-	"github.com/werf/nelm/pkg/resource"
-	"github.com/werf/nelm/pkg/resource/spec"
+	"github.com/werf/nelm/v2/pkg/common"
+	"github.com/werf/nelm/v2/pkg/kube/fake"
+	nelmlog "github.com/werf/nelm/v2/pkg/log"
+	"github.com/werf/nelm/v2/pkg/plan"
+	"github.com/werf/nelm/v2/pkg/resource"
+	"github.com/werf/nelm/v2/pkg/resource/spec"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -280,9 +280,9 @@ func trackedInInstallPlan(t *testing.T, objs []*unstructured.Unstructured, track
 			storeAs = common.StoreAsHook
 		}
 
-		res, err := resource.NewInstallableResource(
+		res, err := resource.NewInstallableResource(ctx,
 			spec.NewResourceSpec(obj, releaseNamespace, spec.ResourceSpecOptions{StoreAs: storeAs}),
-			nil, releaseNamespace, cf, resource.InstallableResourceOptions{},
+			nil, releaseNamespace, resource.InstallableResourceOptions{},
 		)
 		if err != nil {
 			t.Fatalf("installable resource %s: %v", obj.GetName(), err)
@@ -297,7 +297,7 @@ func trackedInInstallPlan(t *testing.T, objs []*unstructured.Unstructured, track
 		t.Fatalf("build resource infos: %v", err)
 	}
 
-	p, err := plan.BuildPlan(infos, nil, nil, plan.BuildPlanOptions{NoFinalTracking: tracking.NoFinalTracking})
+	p, err := plan.BuildPlan(ctx, infos, nil, nil, releaseNamespace, plan.BuildPlanOptions{NoFinalTracking: tracking.NoFinalTracking})
 	if err != nil {
 		t.Fatalf("build plan: %v", err)
 	}

@@ -96,14 +96,17 @@ func fakeKubeConfigWith(t *testing.T, handle func(w http.ResponseWriter, r *http
 		KubeConfigBase64: kubeconfig,
 		RequestTimeout:   10 * time.Second,
 		// Registry clients then read a per-op config.json holding only this
-		// entry, never the developer's ~/.docker/config.json (nelm resolves
-		// that default from the real HOME at process start).
+		// entry first, never the developer's ~/.docker/config.json (nelm
+		// resolves that default from the real HOME at process start;
+		// TestMain points it, and Docker's fallback store, at an empty
+		// directory).
 		Registries: []RegistryAuth{{URL: "registry.invalid", Username: "test", Password: "test"}},
 	}
 }
 
 // isolateHome points HOME, the kubeconfig/kube-cache locations and helm's
-// cache/config/data homes at a fresh temp dir and returns it.
+// cache/config/data homes (the XDG base directories) at a fresh temp dir and
+// returns it.
 func isolateHome(t *testing.T) string {
 	t.Helper()
 
@@ -112,11 +115,14 @@ func isolateHome(t *testing.T) string {
 	t.Setenv("HOME", home)
 	t.Setenv("KUBECONFIG", filepath.Join(home, "no-kubeconfig"))
 	t.Setenv("KUBECACHEDIR", filepath.Join(home, "kube-cache"))
-	t.Setenv("HELM_CACHE_HOME", filepath.Join(home, "helm-cache"))
-	t.Setenv("HELM_CONFIG_HOME", filepath.Join(home, "helm-config"))
-	t.Setenv("HELM_DATA_HOME", filepath.Join(home, "helm-data"))
-	t.Setenv("HELM_REPOSITORY_CACHE", filepath.Join(home, "helm-cache", "repository"))
-	t.Setenv("HELM_REPOSITORY_CONFIG", filepath.Join(home, "helm-config", "repositories.yaml"))
+	// nelm v2's Helm locates its cache, config and data directories from the
+	// XDG base directories only (helmpath): it ignores HELM_CACHE_HOME,
+	// HELM_CONFIG_HOME, HELM_DATA_HOME, HELM_REPOSITORY_CACHE and
+	// HELM_REPOSITORY_CONFIG, and on macOS defaults to ~/Library rather
+	// than to HOME/.cache and HOME/.config.
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, "cache"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
+	t.Setenv("XDG_DATA_HOME", filepath.Join(home, "data"))
 
 	return home
 }

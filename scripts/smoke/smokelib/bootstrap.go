@@ -9,7 +9,8 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/werf/nelm/pkg/log"
+	"github.com/werf/nelm/v2/pkg/action"
+	"github.com/werf/nelm/v2/pkg/log"
 )
 
 // InitLogging sets up nelm's logging for a smoke program. Each `go run`
@@ -18,8 +19,8 @@ import (
 // process) — there is no cross-call reuse concern here; every smoke
 // program's main() calls this exactly once anyway, at the top.
 func InitLogging(ctx context.Context) context.Context {
-	return log.SetupLogging(ctx, log.InfoLevel, log.SetupLoggingOptions{
-		ColorMode:      "off",
+	return action.SetupLogging(ctx, log.InfoLevel, action.SetupLoggingOptions{
+		ColorMode:      log.LogColorModeOff,
 		LogIsParseable: true,
 	})
 }

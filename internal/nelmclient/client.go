@@ -5,8 +5,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/werf/nelm/pkg/common"
-	"github.com/werf/nelm/pkg/kube"
+	"github.com/werf/nelm/v2/pkg/common"
+	"github.com/werf/nelm/v2/pkg/kube"
 )
 
 // ErrConfigUnknown is returned by every cluster-facing method of a Client

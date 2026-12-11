@@ -356,13 +356,22 @@ chart's `lookup` calls read. It never reads the release's storage Secrets.
 
 ## Nelm feature gates
 
-Nelm's feature-gate environment variables (`NELM_FEAT_*`, e.g. the
-`NELM_FEAT_PREVIEW_V2=true` that the Nelm CLI documentation suggests) are
-**ignored** by this provider. It pins every gate when it starts — remote
-charts on, everything else off — so a plan does not depend on the
-environment Terraform happens to run in: `werf.io/sensitive` redaction keeps
-its v1 meaning, manifests are not rewritten, and no validation schemas are
-fetched from the internet at plan time.
+Nelm's feature-gate environment variables (`NELM_FEAT_*`) are **ignored**
+by this provider: it pins every gate off when it starts, so a plan does not
+depend on the environment Terraform happens to run in. Nelm v2 has two
+gates left (`NELM_FEAT_PERIODIC_STACK_TRACES` and
+`NELM_FEAT_ADOPT_DECKHOUSE_CONTROLLER_FIELDS`); the Nelm v1 gates such as
+`NELM_FEAT_PREVIEW_V2` are gone. The provider also pins the Nelm v2 options
+whose defaults differ from Nelm v1's behavior: `werf.io/sensitive`
+redaction keeps its v1 meaning, an offline `nelm_template` render assumes
+Kubernetes 1.20.0, deleted objects use `Foreground` propagation, a
+non-string annotation or label value is dropped with a warning, rendered
+objects are not validated against Nelm's built-in schemas (none are
+fetched from the internet), and `patches.yaml` is not read. What
+it cannot pin is listed in the
+[CHANGELOG](https://github.com/infrabay/terraform-provider-nelm/blob/main/CHANGELOG.md)
+and the
+[known limitations](https://github.com/infrabay/terraform-provider-nelm/blob/main/docs/guides/known-limitations.md).
 
 ## Developing the provider
 

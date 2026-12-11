@@ -44,7 +44,7 @@ import (
 
 	"github.com/wI2L/jsondiff"
 
-	"github.com/werf/nelm/pkg/resource/spec"
+	"github.com/werf/nelm/v2/pkg/resource/spec"
 
 	"github.com/infrabay/terraform-provider-nelm/scripts/smoke/smokelib"
 )

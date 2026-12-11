@@ -2,14 +2,15 @@ package nelmclient
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/samber/lo"
 
-	"github.com/werf/nelm/pkg/common"
-	"github.com/werf/nelm/pkg/release"
+	"github.com/werf/nelm/v2/pkg/common"
+	"github.com/werf/nelm/v2/pkg/release"
 )
 
 // DeployTypeUpgrade is PlanResult.DeployType when nelm plans an upgrade of a
@@ -25,7 +26,7 @@ const DeployTypeInitial = string(common.DeployTypeInitial)
 // ReleaseHistory summarizes a release's stored revision history: what the
 // provider's pre-install guards need and ReleaseGet does not expose (whether
 // nelm would upgrade rather than install, and when the last record was
-// written — ReleaseGet's DeployedAt is always zero).
+// written, which nelm v1's ReleaseGet always reported as zero).
 type ReleaseHistory struct {
 	// Revision and Status describe the LAST stored record, the one Helm's
 	// pending-* lock lives on. Revision is 0 when the release has no records.
@@ -60,10 +61,20 @@ func (h *ReleaseHistory) IsPending() bool {
 	return h != nil && strings.HasPrefix(h.Status, "pending-")
 }
 
-// History reads the release's stored records straight from release storage
+// History reads the release's stored revisions straight from release storage
 // (the same BuildHistory nelm's own install runs) and summarizes them. A
 // release with no records is not an error: it yields a zero ReleaseHistory
 // (Exists false).
+//
+// nelm v2 lists a release's revisions from the storage objects' metadata
+// alone (their name, owner, status and version labels) and decodes no
+// release body for that, so History then reads only the last record's body,
+// for its last_deployed time (LastDeployed). It needs to list and get the
+// release storage objects (Secrets or ConfigMaps) in the namespace; nelm v1
+// listed them with their bodies, which needed list only.
+//
+// A release uninstalled between the listing and that read has no history,
+// once a second listing finds no record.
 //
 // It reuses the cached kube.ClientFactory (ensureKubeFactory) rather than
 // building a fresh one per call like the action package does.
@@ -84,32 +95,56 @@ func (c *Client) History(ctx context.Context, name, namespace, storageDriver str
 		return nil, fmt.Errorf("construct release storage: %w", err)
 	}
 
-	history, err := release.BuildHistory(name, storage, release.HistoryOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("build release history: %w", err)
-	}
+	// The last record can disappear between the listing and the read of its
+	// body: an uninstall deletes every record. List again once, as nelm's
+	// own read of a release's latest revision (GetRelease) does: an empty
+	// listing then is an absent release; a last record that is gone again is
+	// an error, as in GetRelease, since the release may still have others.
+	for attempt := 0; ; attempt++ {
+		history, err := release.BuildHistory(ctx, name, storage)
+		if err != nil {
+			return nil, fmt.Errorf("build release history: %w", err)
+		}
 
-	return summarizeHistory(history), nil
+		revisions := history.Revisions()
+
+		out := summarizeHistory(revisions)
+
+		last, ok := lo.Last(revisions)
+		if !ok {
+			return out, nil
+		}
+
+		summary, err := storage.LoadRevisionSummary(ctx, last)
+		if errors.Is(err, release.ErrReleaseNotFound) && attempt == 0 {
+			continue
+		}
+
+		if err != nil {
+			return nil, fmt.Errorf("read revision %d of release %q: %w", last.Version, name, err)
+		}
+
+		out.LastDeployed = summary.DeployedAt
+
+		return out, nil
+	}
 }
 
-// summarizeHistory is History's pure half: h's releases are sorted by
-// revision (release.NewHistory sorts them).
-func summarizeHistory(h release.Historier) *ReleaseHistory {
+// summarizeHistory is History's pure half, on revisions sorted by ascending
+// version (BuildHistory's order): everything but LastDeployed, which only the
+// last revision's body holds.
+func summarizeHistory(revisions []release.Revision) *ReleaseHistory {
 	out := &ReleaseHistory{
-		Deployed: len(h.FindAllDeployed()) > 0,
+		Deployed: len(release.DeployedRevisions(revisions)) > 0,
 	}
 
-	last := lo.LastOrEmpty(h.Releases())
-	if last == nil {
+	last, ok := lo.Last(revisions)
+	if !ok {
 		return out
 	}
 
 	out.Revision = last.Version
-
-	if last.Info != nil {
-		out.Status = string(last.Info.Status)
-		out.LastDeployed = last.Info.LastDeployed.Time
-	}
+	out.Status = last.Status
 
 	return out
 }

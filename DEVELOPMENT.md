@@ -210,10 +210,25 @@ One-time setup for the Terraform Registry:
 
 ## Nelm source reference
 
-Keep a read-only checkout of the pinned Nelm version (`github.com/werf/nelm`
+Keep a read-only checkout of the pinned Nelm version (`github.com/werf/nelm/v2`
 in `go.mod`) outside this repository for looking up exact `pkg/action` option
-struct fields when working on `internal/nelmclient`. **Never** add a
-`replace github.com/werf/nelm => ../nelm` directive to a *committed*
+struct fields when working on `internal/nelmclient`; the module cache copy
+(`$(go env GOMODCACHE)/github.com/werf/nelm/v2@<version>`, with
+`docs/migration-v1-to-v2.md`) works too. **Never** add a
+`replace github.com/werf/nelm/v2 => ../nelm` directive to a *committed*
 `go.mod` — it's fine as a temporary, uncommitted local edit while iterating,
 but the module must always resolve the pinned stable-channel
-`github.com/werf/nelm` version from the public proxy in version control.
+`github.com/werf/nelm/v2` version from the public proxy in version control.
+
+Two files copy Nelm code (Apache License 2.0, see `THIRD_PARTY_NOTICES`):
+`internal/nelmclient/localchartfiles.go` (`localChartFiles`) and
+`internal/nelmclient/registryclient.go` (`newRegistryClient`). On every
+Nelm bump, compare them with the functions their headers name and port any
+change, then update the version in the headers and in `THIRD_PARTY_NOTICES`.
+They import Nelm's `pkg/helm/intern/sympath` and `pkg/helm/intern/tlsutil`,
+which Go lets other modules import (the directory is `intern`, not
+`internal`) but which Nelm makes no stability promise for: a Nelm bump can
+move or change them and break the build, even in a patch release. The
+`.werf-data` check (`chartfiles.go`) also uses Nelm's Helm fork directly
+(`pkg/helm/pkg/chart/loader`, `downloader`, `getter`, `helmpath`,
+`registry`).

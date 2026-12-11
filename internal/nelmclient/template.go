@@ -8,11 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/werf/nelm/pkg/action"
-	"github.com/werf/nelm/pkg/common"
-	helmchart "github.com/werf/nelm/pkg/helm/pkg/chart"
-	helmloader "github.com/werf/nelm/pkg/helm/pkg/chart/loader"
-	"github.com/werf/nelm/pkg/helm/pkg/werf/helmopts"
+	"github.com/Masterminds/semver/v3"
+	"github.com/werf/nelm/v2/pkg/action"
+	"github.com/werf/nelm/v2/pkg/common"
+	helmchart "github.com/werf/nelm/v2/pkg/helm/pkg/chart/v2"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/yaml"
@@ -33,7 +32,8 @@ type TemplateOptions struct {
 	Remote bool
 
 	// KubeVersion is .Capabilities.KubeVersion of an offline render; empty
-	// keeps nelm's default. Ignored by a remote render.
+	// is defaultKubeVersion, nelm v1's default (nelm v2's is 1.36.0 in
+	// v2.4.0). Ignored by a remote render. See normalizeKubeVersion.
 	KubeVersion string
 
 	// APIVersions are added to .Capabilities.APIVersions.
@@ -67,8 +67,11 @@ type TemplateObject struct {
 
 // Template renders the chart like `nelm chart render` (action.ChartRender)
 // and returns every object of the render: hooks and the standalone CRDs of
-// crds/ directories included, in nelm's order (standalone CRDs, hooks, then
-// the rest, each group in nelm's install order). The objects are as nelm
+// crds/ directories included, in nelm v2's order: every
+// CustomResourceDefinition first (from crds/ or templates/), then all other
+// objects, hooks among them, each group sorted by kind, API group, version,
+// namespace and name (pkg/resource/spec ResourceSpecSortHandler; nelm v1
+// put all crds/ objects first, then hooks, then the rest). The objects are as nelm
 // leaves them: it removes metadata.namespace wherever it equals the release
 // namespace (spec.NewResourceSpec), so an object written with
 // `namespace: {{ .Release.Namespace }}` comes back like one written with no
@@ -80,7 +83,9 @@ type TemplateObject struct {
 // provider's registries were not known either. Nelm loads a local chart
 // directory without building its dependencies (noDependencyBuild): Template
 // never downloads a chart dependency, and fails with
-// ErrChartDependenciesMissing for one its charts/ directory lacks. A remote render needs the
+// ErrChartDependenciesMissing for one its charts/ directory lacks. A chart
+// published by werf v3 or Nelm v2 is refused with ErrWerfDataChart
+// (refuseWerfData). A remote render needs the
 // cluster like Render does, but reads no release history: like an offline
 // one it always renders a first install.
 func (c *Client) Template(ctx context.Context, spec ReleaseSpec, opts TemplateOptions, timeout time.Duration) ([]TemplateObject, error) {
@@ -105,13 +110,13 @@ func (c *Client) Template(ctx context.Context, spec ReleaseSpec, opts TemplateOp
 		}
 	}
 
-	result, err := c.chartRender(ctx, "nelm-template-", spec, timeout, noDependencyBuild, func(o *action.ChartRenderOptions) {
+	result, err := c.chartRender(ctx, "nelm-template-", spec, timeout, false, noDependencyBuild, func(o *action.ChartRenderOptions) {
 		o.ExtraAPIVersions = opts.APIVersions
 
 		if !opts.Remote {
 			// No KubeConnectionOptions: an offline render builds no kube
 			// client, and nelm uses its empty in-memory release storage.
-			o.LocalKubeVersion = opts.KubeVersion
+			o.LocalKubeVersion = normalizeKubeVersion(opts.KubeVersion)
 			return
 		}
 
@@ -152,6 +157,36 @@ func (c *Client) Template(ctx context.Context, spec ReleaseSpec, opts TemplateOp
 	}
 
 	return objs, nil
+}
+
+// defaultKubeVersion is the Kubernetes version an offline render assumes
+// without a kube_version: nelm v1's default (its common.DefaultLocalKubeVersion,
+// also helm_template's), which the provider keeps. nelm v2 changed its own
+// default to the newest Kubernetes it knows (1.36.0 in nelm v2.4.0), which
+// would change the output of a chart that picks API versions or checks a
+// kubeVersion constraint by it.
+const defaultKubeVersion = "1.20.0"
+
+// normalizeKubeVersion gives a kube_version the .Capabilities.KubeVersion
+// nelm v1 gave it, and an empty one defaultKubeVersion, as nelm v1 did.
+// nelm v1 parsed it as a semantic version (Masterminds semver, which fills
+// in a missing minor or patch) and reported it in full:
+// "1.30" and "v1.30" were "v1.30.0". nelm v2 parses it with Kubernetes'
+// generic version parser and reports the input as given, with only a "v"
+// added ("v1.30"), and rejects a bare major version ("1"). A version
+// Masterminds semver parses is therefore passed on as nelm v1 reported it;
+// anything else is passed through for nelm to accept or reject.
+func normalizeKubeVersion(v string) string {
+	if v == "" {
+		v = defaultKubeVersion
+	}
+
+	sv, err := semver.NewVersion(v)
+	if err != nil {
+		return v
+	}
+
+	return "v" + sv.String()
 }
 
 // ManifestYAML encodes obj exactly as nelm's chart render printout does
@@ -220,9 +255,9 @@ func isMissingDependencies(err error) bool {
 // refreshes the user's Helm repositories, downloads with nelm's registry
 // client (the Docker config is always among its credentials, whatever the
 // provider's registries) and caches the result under ~/.werf. Nelm's chart
-// stub type (helmopts.ChartTypeChartStub, the type nelm's own dependency
-// build loads its stub chart with) reads the directory's files
-// (loader.GetFilesFromLocalFilesystem) and nothing else, and nelm's render
+// stub type (common.LegacyChartTypeChartStub, the type nelm's own dependency
+// build loads its stub chart with) reads the directory's files (as
+// localChartFiles does) and nothing else, and nelm's render
 // then rejects a declared dependency missing from charts/ with helm's
 // CheckDependencies error (ErrChartDependenciesMissing). The lock files
 // stay in the chart, as for helm: a v1 chart's requirements.lock is in
@@ -247,7 +282,7 @@ func noDependencyBuild(opts *action.ChartRenderOptions) error {
 		return nil
 	}
 
-	files, err := helmloader.GetFilesFromLocalFilesystem(opts.Chart)
+	files, err := localChartFiles(opts.Chart)
 	if err != nil {
 		return fmt.Errorf("load chart directory %s: %w", opts.Chart, err)
 	}
@@ -256,7 +291,7 @@ func noDependencyBuild(opts *action.ChartRenderOptions) error {
 		return fmt.Errorf("load chart directory %s: %w", opts.Chart, err)
 	}
 
-	opts.LegacyChartType = helmopts.ChartTypeChartStub
+	opts.LegacyChartType = common.LegacyChartTypeChartStub
 
 	return nil
 }
@@ -266,7 +301,7 @@ func noDependencyBuild(opts *action.ChartRenderOptions) error {
 // read as helm's loader (loader.LoadFiles) reads it: Chart.yaml, apiVersion
 // v1 when it names none, then requirements.yaml over it. A file that does
 // not parse is left to the loader, which rejects it with its own error.
-func requireChartMetadata(files []*helmloader.BufferedFile) error {
+func requireChartMetadata(files []*common.BufferedFile) error {
 	var md *helmchart.Metadata
 
 	for _, f := range files {

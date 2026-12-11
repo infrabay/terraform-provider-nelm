@@ -1,10 +1,10 @@
 // Package nelmclient is the SINGLE point of contact with the Nelm
-// (github.com/werf/nelm) Go library. Nothing outside this package may import
-// github.com/werf/nelm/pkg/action (CONTRACTS.md seam 1).
+// (github.com/werf/nelm/v2) Go library. Nothing outside this package may import
+// github.com/werf/nelm/v2/pkg/action (CONTRACTS.md seam 1).
 package nelmclient
 
 import (
-	"github.com/werf/nelm/pkg/plan"
+	"github.com/werf/nelm/v2/pkg/plan"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -59,11 +59,11 @@ type ReleaseSpec struct {
 }
 
 // PlanResult is the result of Client.Plan: the deploy type and resource
-// changes of the Nelm plan artifact action.ReleasePlanInstall wrote (read by
-// readPlanArtifact, planartifact.go), after the artifact file itself has
-// already been deleted. *plan.ResourceChange passes through opaquely from
-// Nelm (CONTRACTS.md seam 1) — internal/planconv consumes it directly, never
-// re-deriving its own change-classification logic.
+// changes of the plan artifact action.ReleasePlanInstall returns in memory
+// (planResult; no artifact file is written). *plan.ResourceChange passes
+// through opaquely from Nelm (CONTRACTS.md seam 1) — internal/planconv
+// consumes it directly, never re-deriving its own change-classification
+// logic.
 type PlanResult struct {
 	Changes    []*plan.ResourceChange
 	DeployType string
@@ -71,8 +71,10 @@ type PlanResult struct {
 
 // ReleaseInfo is the provider-agnostic view of a deployed release, derived
 // from action.ReleaseGet(OutputNoPrint:true, PrintValues:true). DeployedAt is
-// intentionally NOT included: it is always zero in nelm v1.26.2 through
-// v1.29.0 (verified fact) and must not be mapped.
+// intentionally NOT included: nelm v1's ReleaseGet always reported it as
+// zero (v1.26.2 through v1.32.0), so the provider reads when a release was
+// last written from its history instead (ReleaseHistory.LastDeployed).
+// nelm v2.4.0's ReleaseGet reports it, but one source is kept.
 type ReleaseInfo struct {
 	Name      string
 	Namespace string

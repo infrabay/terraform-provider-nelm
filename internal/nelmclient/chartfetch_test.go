@@ -5,16 +5,20 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/werf/nelm/v2/pkg/helm/pkg/helmpath"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -126,6 +130,7 @@ func TestRender_RemoteChartsDoNotShareADownloadPath(t *testing.T) {
 	}
 
 	c := NewClient(fakeKubeConfig(t))
+	home := os.Getenv("HOME")
 
 	repos := map[string]string{
 		chartRepoServer(t, "app", "1.0.0", chartArchive(t, "app", "1.0.0", "repo-a"), nil).URL: "repo-a",
@@ -163,16 +168,30 @@ func TestRender_RemoteChartsDoNotShareADownloadPath(t *testing.T) {
 		t.Error(err)
 	}
 
-	cache := os.Getenv("HELM_REPOSITORY_CACHE")
+	for _, cache := range []string{helmpath.CachePath("repository"), helmpath.CachePath("content")} {
+		if !strings.HasPrefix(cache, home) {
+			t.Fatalf("helm cache %s is outside the test's home %s: isolateHome does not isolate it", cache, home)
+		}
 
-	entries, err := os.ReadDir(cache)
-	if err != nil && !os.IsNotExist(err) {
-		t.Fatalf("read helm repository cache: %v", err)
-	}
+		var archives []string
 
-	for _, e := range entries {
-		if strings.HasSuffix(e.Name(), ".tgz") {
-			t.Errorf("chart archive %s was downloaded into the shared helm repository cache %s", e.Name(), cache)
+		err := filepath.WalkDir(cache, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+
+			if strings.HasSuffix(d.Name(), ".tgz") || strings.HasSuffix(d.Name(), ".chart") {
+				archives = append(archives, path)
+			}
+
+			return nil
+		})
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("walk helm cache %s: %v", cache, err)
+		}
+
+		for _, path := range archives {
+			t.Errorf("chart archive %s was downloaded into the shared helm cache %s", path, cache)
 		}
 	}
 }
@@ -305,7 +324,10 @@ func TestFetchChart_StalledOCIRegistryIsBounded(t *testing.T) {
 
 	start := time.Now()
 
-	_, err = fetchChart(context.Background(), opDir, ref, "1.0.0", chartRepoOptions("", time.Minute), registryConfig, time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+
+	_, err = fetchChart(ctx, opDir, ref, "1.0.0", chartRepoOptions("", time.Minute), registryConfig, true)
 
 	elapsed := time.Since(start)
 
@@ -376,10 +398,10 @@ func TestRender_OCIRepositoryIsPulledAsOneReference(t *testing.T) {
 // TestFetchChart_HelmPanicIsAnError checks a panic in helm's download code
 // comes back as an error instead of crashing the process: fetchChart runs the
 // download on its own goroutine, where nothing else would recover it. In nelm
-// v1.26.2 through v1.29.0 the registry client nil-derefs on a plain-HTTP OCI
-// pull (its ClientOptPlainHTTP assumes a custom HTTP client), which makes a
-// real one; if nelm fixes that, the pull just fails to connect and this still
-// holds.
+// v1.26.2 through v1.29.0 the registry client nil-derefed on a plain-HTTP OCI
+// pull (its ClientOptPlainHTTP assumed a custom HTTP client), which made a
+// real one; nelm v2.4.0's does not, so the pull just fails to connect, and
+// the test only checks that fetchChart returns an error.
 func TestFetchChart_HelmPanicIsAnError(t *testing.T) {
 	isolateHome(t)
 
@@ -393,7 +415,10 @@ func TestFetchChart_HelmPanicIsAnError(t *testing.T) {
 	repo := chartRepoOptions("", time.Minute)
 	repo.ChartRepoInsecure = true
 
-	_, err = fetchChart(context.Background(), opDir, "oci://127.0.0.1:1/charts/app", "1.0.0", repo, registryConfig, 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	_, err = fetchChart(ctx, opDir, "oci://127.0.0.1:1/charts/app", "1.0.0", repo, registryConfig, true)
 	if err == nil {
 		t.Fatal("expected an error")
 	}

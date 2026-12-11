@@ -14,7 +14,7 @@ import (
 // shells out to for mutating/planning/get operations (release plan install,
 // release install, release get, release uninstall).
 //
-// WHY A SUBPROCESS AND NOT github.com/werf/nelm/pkg/action DIRECTLY: at
+// WHY A SUBPROCESS AND NOT github.com/werf/nelm/v2/pkg/action DIRECTLY: at
 // capture time, this module's go.sum was missing transitive-dependency entries
 // for pkg/action's CLI-output-formatting deps (alecthomas/chroma/v2,
 // dustin/go-humanize, jedib0t/go-pretty/v6), and the capture was kept
@@ -26,7 +26,7 @@ import (
 // in-process, so the resulting PlanArtifact/ReleaseGetResultV1 JSON is
 // byte-for-byte what those functions would have produced. Every fixture's
 // provenance note records this explicitly. Reading/decoding/analyzing the
-// artifacts (pkg/plan.ReadPlanArtifact, pkg/resource/spec.CleanUnstruct,
+// artifacts (pkg/action.ReadPlanArtifact, pkg/resource/spec.CleanUnstruct,
 // pkg/resource sensitive-info helpers, pkg/kube live GETs) all compile fine
 // in-process and are NOT worked around -- only the mutating CLI actions are.
 //

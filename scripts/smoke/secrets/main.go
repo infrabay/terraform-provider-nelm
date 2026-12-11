@@ -6,8 +6,8 @@
 //     captured with an OBVIOUSLY-FAKE secret value (never a real secret)
 //     and evidence is saved proving that value
 //     appears in CLEARTEXT inside the artifact's `dataRaw` JSON string --
-//     this is what justifies the provider's temp-file/delete-in-same-frame
-//     policy for plan artifacts (CONTRACTS.md).
+//     this is why the provider writes no plan artifact file and takes the
+//     plan from action.ReleasePlanInstall in memory (CONTRACTS.md).
 //  2. The SAME plan also enables testdata/charts/basic's
 //     `configMap.sensitivePathsAnnotation` fixture-capture hook, which adds
 //     a `werf.io/sensitive-paths: "data.message"` annotation to the
@@ -43,7 +43,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
-	"github.com/werf/nelm/pkg/resource"
+	"github.com/werf/nelm/v2/pkg/resource"
 
 	"github.com/infrabay/terraform-provider-nelm/scripts/smoke/smokelib"
 )
@@ -138,8 +138,8 @@ func main() {
 	configMapInfo := resource.GetSensitiveInfo(configMapAfter.GroupVersionKind().GroupKind(), configMapAfter.GetAnnotations())
 
 	fmt.Printf("\n--- (2) resource.GetSensitiveInfo ---\n")
-	fmt.Printf("  Secret %s: IsSensitive=%v SensitivePaths=%v FullySensitive=%v\n", secretMeta, secretInfo.IsSensitive, secretInfo.SensitivePaths, secretInfo.FullySensitive())
-	fmt.Printf("  ConfigMap (werf.io/sensitive-paths annotated) %s: IsSensitive=%v SensitivePaths=%v FullySensitive=%v\n", configMapMeta, configMapInfo.IsSensitive, configMapInfo.SensitivePaths, configMapInfo.FullySensitive())
+	fmt.Printf("  Secret %s: IsSensitive=%v SensitivePaths=%v\n", secretMeta, secretInfo.IsSensitive, secretInfo.SensitivePaths)
+	fmt.Printf("  ConfigMap (werf.io/sensitive-paths annotated) %s: IsSensitive=%v SensitivePaths=%v\n", configMapMeta, configMapInfo.IsSensitive, configMapInfo.SensitivePaths)
 
 	secretRedacted := resource.RedactSensitiveData(secretAfter, secretInfo.SensitivePaths)
 	configMapRedacted := resource.RedactSensitiveData(configMapAfter, configMapInfo.SensitivePaths)
@@ -148,7 +148,7 @@ func main() {
 	smokelib.WriteFile(filepath.Join(dir, "configmap_redacted.json"), smokelib.MarshalIndent(configMapRedacted.Object))
 
 	fmt.Printf("\n--- (3) resource.RedactSensitiveData output ---\n")
-	fmt.Printf("  Secret redacted (default HideAll -- V1 behavior, global featgate off): %s\n", string(smokelib.MarshalIndent(secretRedacted.Object)))
+	fmt.Printf("  Secret redacted (nelm v2 default: data.* and stringData.*): %s\n", string(smokelib.MarshalIndent(secretRedacted.Object)))
 	fmt.Printf("  ConfigMap redacted (path-specific, only data.message hidden): %s\n", string(smokelib.MarshalIndent(configMapRedacted.Object)))
 
 	// The notes are committed: record the binary's name and the chart's
@@ -176,29 +176,26 @@ redacted by nelm itself -- redaction is the CONSUMER's responsibility):
 
     ...%s...
 
-This is why CONTRACTS.md mandates: plan artifacts are read and deleted in
-the SAME function call frame, under a 0700 per-op temp dir, and never
-persist past that call.
+This is why the provider never writes a plan artifact file: with nelm v2
+it takes the plan from action.ReleasePlanInstall in memory (CONTRACTS.md).
 
 ## (2) resource.GetSensitiveInfo results
 
-- Secret %s: IsSensitive=%v SensitivePaths=%v FullySensitive=%v
-  (default Secret behavior, V1/HideAll -- global FeatGateFieldSensitive is
-  OFF in this codebase per CONTRACTS.md, so nelm's own default for Secret
-  kind is the full-skeleton HideAll, not path-specific. The PROVIDER
-  overrides this locally -- see
-  configmap_redacted.json below for what path-specific redaction produces,
-  which is what the provider will replicate for Secrets too.)
+- Secret %s: IsSensitive=%v SensitivePaths=%v
+  (default Secret behavior: nelm v2 answers data.* and stringData.*; nelm
+  v1 answered the full-skeleton HideAll unless its field-sensitive feature
+  gate was on. The PROVIDER computes its own paths for a Secret
+  (internal/planconv sensitivePathsFor) -- see configmap_redacted.json
+  below for what path-specific redaction produces.)
 - ConfigMap (werf.io/sensitive-paths: "data.message" annotated) %s:
-  IsSensitive=%v SensitivePaths=%v FullySensitive=%v
+  IsSensitive=%v SensitivePaths=%v
   (annotation-driven path redaction works on ANY kind, not just Secret --
   resource.GetSensitiveInfo checks the werf.io/sensitive-paths annotation
   before falling back to any Secret-specific default.)
 
 ## (3) resource.RedactSensitiveData output
 
-See secret_redacted.json (nelm's own default HideAll skeleton -- the
-provider will NOT use this shape for Secrets) and
+See secret_redacted.json (nelm's own default answer for a Secret) and
 configmap_redacted.json (path-specific: data.message replaced with a
 deterministic "<hidden N sensitive bytes, hash sha256[:12]>" placeholder,
 everything else -- name, labels, other data keys if any -- untouched).
@@ -209,13 +206,13 @@ everything else -- name, labels, other data keys if any -- untouched).
 - secret_plan.decoded.json -- decoded/indented JSON of the same artifact
 - secret_after.raw.json -- the Secret's plan-After object, RAW/cleartext
 - configmap_after.raw.json -- the annotated ConfigMap's plan-After object, RAW/cleartext
-- secret_redacted.json -- resource.RedactSensitiveData(secret, HideAll) output
+- secret_redacted.json -- resource.RedactSensitiveData(secret, nelm's default Secret paths) output
 - configmap_redacted.json -- resource.RedactSensitiveData(configmap, ["data.message"]) output
 `,
 		filepath.Base(smokelib.NelmBin()), namespace, releaseName, filepath.ToSlash(chartRel), fakePassword,
 		fakePassword, containsCleartext, snippet,
-		secretMeta, secretInfo.IsSensitive, secretInfo.SensitivePaths, secretInfo.FullySensitive(),
-		configMapMeta, configMapInfo.IsSensitive, configMapInfo.SensitivePaths, configMapInfo.FullySensitive(),
+		secretMeta, secretInfo.IsSensitive, secretInfo.SensitivePaths,
+		configMapMeta, configMapInfo.IsSensitive, configMapInfo.SensitivePaths,
 	)
 	smokelib.WriteFile(filepath.Join(dir, "NOTES.md"), []byte(notes))
 

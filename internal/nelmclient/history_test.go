@@ -15,34 +15,40 @@ import (
 	"testing"
 	"time"
 
-	helmrelease "github.com/werf/nelm/pkg/helm/pkg/release"
-	helmtime "github.com/werf/nelm/pkg/helm/pkg/time"
-	"github.com/werf/nelm/pkg/release"
+	helmreleasecommon "github.com/werf/nelm/v2/pkg/helm/pkg/release/common"
+	helmrelease "github.com/werf/nelm/v2/pkg/helm/pkg/release/v1"
+	"github.com/werf/nelm/v2/pkg/release"
 )
 
 // testRelease builds a stored release record the way Helm/nelm write one.
-func testRelease(name string, revision int, status helmrelease.Status, lastDeployed time.Time) *helmrelease.Release {
+func testRelease(name string, revision int, status helmreleasecommon.Status, lastDeployed time.Time) *helmrelease.Release {
 	return &helmrelease.Release{
 		Name:      name,
 		Namespace: "apps",
 		Version:   revision,
 		Info: &helmrelease.Info{
 			Status:       status,
-			LastDeployed: helmtime.Time{Time: lastDeployed},
+			LastDeployed: lastDeployed,
 		},
 	}
 }
 
+// testRevision is a revision as nelm v2 lists it from a storage object's
+// labels (release.Revision).
+func testRevision(revision int, status helmreleasecommon.Status) release.Revision {
+	return release.Revision{Name: "app", Namespace: "apps", Status: status.String(), Version: revision}
+}
+
 // TestSummarizeHistory pins History's classification to nelm's own: Deployed
 // is exactly nelm's "upgrade, not install" condition (a deployed or
-// superseded revision since the last uninstall), and Revision/Status/
-// LastDeployed describe the LAST record, where Helm's pending-* lock lives.
+// superseded revision since the last uninstall, release.DeployedRevisions),
+// and Revision/Status describe the LAST record, where Helm's pending-* lock
+// lives. LastDeployed comes from the last record's body, which
+// summarizeHistory does not read (TestClientHistory_FakeAPIServer covers it).
 func TestSummarizeHistory(t *testing.T) {
-	t0 := time.Date(2026, 9, 30, 12, 0, 0, 0, time.UTC)
-
 	tests := []struct {
 		name         string
-		rels         []*helmrelease.Release
+		revisions    []release.Revision
 		want         ReleaseHistory
 		wantExists   bool
 		wantPending  bool
@@ -54,14 +60,14 @@ func TestSummarizeHistory(t *testing.T) {
 		},
 		{
 			name:       "failed first install only (recovery must stay possible)",
-			rels:       []*helmrelease.Release{testRelease("app", 1, helmrelease.StatusFailed, t0)},
-			want:       ReleaseHistory{Revision: 1, Status: "failed", LastDeployed: t0},
+			revisions:  []release.Revision{testRevision(1, helmreleasecommon.StatusFailed)},
+			want:       ReleaseHistory{Revision: 1, Status: "failed"},
 			wantExists: true,
 		},
 		{
 			name:         "deployed",
-			rels:         []*helmrelease.Release{testRelease("app", 1, helmrelease.StatusDeployed, t0)},
-			want:         ReleaseHistory{Revision: 1, Status: "deployed", LastDeployed: t0, Deployed: true},
+			revisions:    []release.Revision{testRevision(1, helmreleasecommon.StatusDeployed)},
+			want:         ReleaseHistory{Revision: 1, Status: "deployed", Deployed: true},
 			wantExists:   true,
 			wantDeployed: true,
 		},
@@ -70,39 +76,51 @@ func TestSummarizeHistory(t *testing.T) {
 			// failed, but the superseded revision's objects are live and nelm
 			// would upgrade, so it is Deployed.
 			name: "failed upgrade over a deployed revision",
-			rels: []*helmrelease.Release{
-				testRelease("app", 2, helmrelease.StatusFailed, t0.Add(time.Hour)),
-				testRelease("app", 1, helmrelease.StatusSuperseded, t0),
+			revisions: []release.Revision{
+				testRevision(1, helmreleasecommon.StatusSuperseded),
+				testRevision(2, helmreleasecommon.StatusFailed),
 			},
-			want:         ReleaseHistory{Revision: 2, Status: "failed", LastDeployed: t0.Add(time.Hour), Deployed: true},
+			want:         ReleaseHistory{Revision: 2, Status: "failed", Deployed: true},
 			wantExists:   true,
 			wantDeployed: true,
 		},
 		{
 			// helm uninstall --keep-history: nothing is deployed any more.
 			name: "uninstalled with kept history",
-			rels: []*helmrelease.Release{
-				testRelease("app", 1, helmrelease.StatusSuperseded, t0),
-				testRelease("app", 2, helmrelease.StatusUninstalled, t0.Add(time.Hour)),
+			revisions: []release.Revision{
+				testRevision(1, helmreleasecommon.StatusSuperseded),
+				testRevision(2, helmreleasecommon.StatusUninstalled),
 			},
-			want:       ReleaseHistory{Revision: 2, Status: "uninstalled", LastDeployed: t0.Add(time.Hour)},
+			want:       ReleaseHistory{Revision: 2, Status: "uninstalled"},
 			wantExists: true,
 		},
 		{
-			name: "pending-rollback on top of a deployed release",
-			rels: []*helmrelease.Release{
-				testRelease("app", 1, helmrelease.StatusDeployed, t0),
-				testRelease("app", 2, helmrelease.StatusPendingRollback, t0.Add(time.Minute)),
+			// A new install after a kept-history uninstall is deployed again.
+			name: "reinstalled after an uninstall with kept history",
+			revisions: []release.Revision{
+				testRevision(1, helmreleasecommon.StatusSuperseded),
+				testRevision(2, helmreleasecommon.StatusUninstalled),
+				testRevision(3, helmreleasecommon.StatusDeployed),
 			},
-			want:         ReleaseHistory{Revision: 2, Status: "pending-rollback", LastDeployed: t0.Add(time.Minute), Deployed: true},
+			want:         ReleaseHistory{Revision: 3, Status: "deployed", Deployed: true},
+			wantExists:   true,
+			wantDeployed: true,
+		},
+		{
+			name: "pending-rollback on top of a deployed release",
+			revisions: []release.Revision{
+				testRevision(1, helmreleasecommon.StatusDeployed),
+				testRevision(2, helmreleasecommon.StatusPendingRollback),
+			},
+			want:         ReleaseHistory{Revision: 2, Status: "pending-rollback", Deployed: true},
 			wantExists:   true,
 			wantPending:  true,
 			wantDeployed: true,
 		},
 		{
 			name:        "pending-install of a first install",
-			rels:        []*helmrelease.Release{testRelease("app", 1, helmrelease.StatusPendingInstall, t0)},
-			want:        ReleaseHistory{Revision: 1, Status: "pending-install", LastDeployed: t0},
+			revisions:   []release.Revision{testRevision(1, helmreleasecommon.StatusPendingInstall)},
+			want:        ReleaseHistory{Revision: 1, Status: "pending-install"},
 			wantExists:  true,
 			wantPending: true,
 		},
@@ -110,7 +128,7 @@ func TestSummarizeHistory(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := summarizeHistory(release.NewHistory(tt.rels, "app", nil, release.HistoryOptions{}))
+			got := summarizeHistory(tt.revisions)
 
 			if *got != tt.want {
 				t.Errorf("summarizeHistory = %+v, want %+v", *got, tt.want)
@@ -197,25 +215,35 @@ users:
 }
 
 // TestClientHistory_FakeAPIServer drives Client.History end to end — kube
-// client construction, nelm's Secret release storage, Helm's record decoding,
-// BuildHistory and summarizeHistory — against an httptest fake API server
-// serving two stored revisions of a release, one of them a pending-upgrade.
+// client construction, nelm's Secret release storage, its listing of the
+// release's revisions from the Secrets' metadata, BuildHistory,
+// summarizeHistory and the read of the last record's body for its
+// last_deployed time — against an httptest fake API server serving two
+// stored revisions of a release, the last of them a pending-upgrade. The
+// revisions are stored as Helm 3 and nelm v1 store them, so the history of
+// a release last written by nelm v1 is read as before.
 func TestClientHistory_FakeAPIServer(t *testing.T) {
 	started := time.Date(2026, 9, 30, 12, 0, 0, 0, time.UTC)
 
+	secretMeta := func(rel *helmrelease.Release) map[string]any {
+		return map[string]any{
+			"name":      fmt.Sprintf("sh.helm.release.v1.%s.v%d", rel.Name, rel.Version),
+			"namespace": rel.Namespace,
+			"labels": map[string]string{
+				"name":    rel.Name,
+				"owner":   "helm",
+				"status":  string(rel.Info.Status),
+				"version": fmt.Sprint(rel.Version),
+			},
+		}
+	}
+
 	secret := func(rel *helmrelease.Release) map[string]any {
 		return map[string]any{
-			"metadata": map[string]any{
-				"name":      fmt.Sprintf("sh.helm.release.v1.%s.v%d", rel.Name, rel.Version),
-				"namespace": rel.Namespace,
-				"labels": map[string]string{
-					"name":    rel.Name,
-					"owner":   "helm",
-					"status":  string(rel.Info.Status),
-					"version": fmt.Sprint(rel.Version),
-				},
-			},
-			"type": "helm.sh/release.v1",
+			"kind":       "Secret",
+			"apiVersion": "v1",
+			"metadata":   secretMeta(rel),
+			"type":       "helm.sh/release.v1",
 			// []byte fields are base64 in the API's JSON.
 			"data": map[string]any{
 				"release": base64.StdEncoding.EncodeToString([]byte(encodeStoredRelease(t, rel))),
@@ -223,34 +251,61 @@ func TestClientHistory_FakeAPIServer(t *testing.T) {
 		}
 	}
 
-	secretList := map[string]any{
-		"kind":       "SecretList",
-		"apiVersion": "v1",
-		"metadata":   map[string]any{},
-		"items": []any{
-			secret(testRelease("app", 1, helmrelease.StatusDeployed, started.Add(-time.Hour))),
-			secret(testRelease("app", 2, helmrelease.StatusPendingUpgrade, started)),
-		},
+	rels := []*helmrelease.Release{
+		testRelease("app", 1, helmreleasecommon.StatusDeployed, started.Add(-time.Hour)),
+		testRelease("app", 2, helmreleasecommon.StatusPendingUpgrade, started),
 	}
 
 	var (
 		mu       sync.Mutex
 		selector string
+		gets     []string
 	)
 
 	c := fakeAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/namespaces/apps/secrets" {
-			t.Errorf("unexpected API request %s %s", r.Method, r.URL.String())
+		const list = "/api/v1/namespaces/apps/secrets"
+
+		switch {
+		case r.URL.Path == list && strings.Contains(r.Header.Get("Accept"), "as=PartialObjectMetadataList"):
+			mu.Lock()
+			selector = r.URL.Query().Get("labelSelector")
+			mu.Unlock()
+
+			items := make([]any, 0, len(rels))
+			for _, rel := range rels {
+				items = append(items, map[string]any{
+					"kind":       "PartialObjectMetadata",
+					"apiVersion": "meta.k8s.io/v1",
+					"metadata":   secretMeta(rel),
+				})
+			}
+
+			w.Header().Set("Content-Type", "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"kind":       "PartialObjectMetadataList",
+				"apiVersion": "meta.k8s.io/v1",
+				"metadata":   map[string]any{},
+				"items":      items,
+			})
+		case strings.HasPrefix(r.URL.Path, list+"/"):
+			name := strings.TrimPrefix(r.URL.Path, list+"/")
+
+			mu.Lock()
+			gets = append(gets, name)
+			mu.Unlock()
+
+			for _, rel := range rels {
+				if secretMeta(rel)["name"] == name {
+					_ = json.NewEncoder(w).Encode(secret(rel))
+					return
+				}
+			}
+
 			http.NotFound(w, r)
-
-			return
+		default:
+			t.Errorf("unexpected API request %s %s (Accept: %s)", r.Method, r.URL.String(), r.Header.Get("Accept"))
+			http.NotFound(w, r)
 		}
-
-		mu.Lock()
-		selector = r.URL.Query().Get("labelSelector")
-		mu.Unlock()
-
-		_ = json.NewEncoder(w).Encode(secretList)
 	})
 
 	got, err := c.History(context.Background(), "app", "apps", "secret", 10*time.Second)
@@ -270,6 +325,10 @@ func TestClientHistory_FakeAPIServer(t *testing.T) {
 		if !strings.Contains(selector, term) {
 			t.Errorf("release storage query labelSelector = %q, want it to contain %q", selector, term)
 		}
+	}
+
+	if want := []string{"sh.helm.release.v1.app.v2"}; strings.Join(gets, ",") != strings.Join(want, ",") {
+		t.Errorf("History read the bodies of %q, want only the last record's %q", gets, want)
 	}
 }
 
@@ -302,5 +361,153 @@ func TestClientHistory_ForbiddenIsDetectable(t *testing.T) {
 
 	if IsForbidden(errors.New("configmaps is forbidden")) {
 		t.Error("IsForbidden matched a plain error by its text")
+	}
+}
+
+// TestClientHistory_LastRecordGoneBetweenListAndGet: when the last record
+// History listed answers 404 to the read of its body, History lists again
+// once. A release uninstalled meanwhile lists no record then and is absent,
+// rather than failing the guard that called it. A release that still lists
+// records, whose last one is gone again, is an error, as in nelm's
+// GetRelease: reporting it absent would let Create adopt over its deployed
+// revision.
+func TestClientHistory_LastRecordGoneBetweenListAndGet(t *testing.T) {
+	started := time.Date(2026, 9, 30, 12, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name string
+		// listings: the revisions each listing returns, in order (the last
+		// one repeats); every read of a body answers 404.
+		listings [][]*helmrelease.Release
+		wantErr  bool
+	}{
+		{
+			name:     "uninstalled",
+			listings: [][]*helmrelease.Release{{testRelease("app", 1, helmreleasecommon.StatusDeployed, started)}, {}},
+		},
+		{
+			name: "an older deployed revision remains",
+			listings: [][]*helmrelease.Release{{
+				testRelease("app", 1, helmreleasecommon.StatusDeployed, started),
+				testRelease("app", 2, helmreleasecommon.StatusFailed, started),
+			}},
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var (
+				mu    sync.Mutex
+				lists int
+			)
+
+			c := fakeAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
+				const list = "/api/v1/namespaces/apps/secrets"
+
+				switch {
+				case r.URL.Path == list && strings.Contains(r.Header.Get("Accept"), "as=PartialObjectMetadataList"):
+					mu.Lock()
+					listed := tt.listings[min(lists, len(tt.listings)-1)]
+					lists++
+					mu.Unlock()
+
+					items := []any{}
+					for _, rel := range listed {
+						items = append(items, map[string]any{
+							"kind":       "PartialObjectMetadata",
+							"apiVersion": "meta.k8s.io/v1",
+							"metadata": map[string]any{
+								"name":      fmt.Sprintf("sh.helm.release.v1.%s.v%d", rel.Name, rel.Version),
+								"namespace": rel.Namespace,
+								"labels": map[string]string{
+									"name": rel.Name, "owner": "helm", "status": string(rel.Info.Status), "version": fmt.Sprint(rel.Version),
+								},
+							},
+						})
+					}
+
+					w.Header().Set("Content-Type", "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1")
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"kind":       "PartialObjectMetadataList",
+						"apiVersion": "meta.k8s.io/v1",
+						"metadata":   map[string]any{},
+						"items":      items,
+					})
+				case strings.HasPrefix(r.URL.Path, list+"/"):
+					w.WriteHeader(http.StatusNotFound)
+					_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"NotFound","code":404}`))
+				default:
+					t.Errorf("unexpected API request %s %s (Accept: %s)", r.Method, r.URL.String(), r.Header.Get("Accept"))
+					http.NotFound(w, r)
+				}
+			})
+
+			got, err := c.History(context.Background(), "app", "apps", "secret", 10*time.Second)
+
+			switch {
+			case tt.wantErr:
+				if !errors.Is(err, release.ErrReleaseNotFound) {
+					t.Errorf("History = %+v, %v; want the not-found error of the last record", got, err)
+				}
+			case err != nil:
+				t.Errorf("History: %v", err)
+			case got.Exists() || *got != (ReleaseHistory{}):
+				t.Errorf("History = %+v, want an absent release", *got)
+			}
+
+			mu.Lock()
+			defer mu.Unlock()
+
+			if lists != 2 {
+				t.Errorf("History listed the records %d times, want 2 (once more after the 404)", lists)
+			}
+		})
+	}
+}
+
+// TestClientHistory_MalformedRecordFailsTheRead: nelm v2.4.0 lists a
+// release's revisions (BuildHistory, release storage Revisions) without
+// skipping a storage object it cannot read: one whose version label is not
+// a number fails the listing, with an error naming the object, which
+// History returns and its callers turn into an error diagnostic. Nothing is
+// logged for it, so the muted default logger drops nothing; nelm's
+// "Skipped storage object" errors come from its other reads (GetRelease,
+// the latest-revision and summary listings), which History does not make.
+// nelm's own install lists the history the same way and fails alike.
+func TestClientHistory_MalformedRecordFailsTheRead(t *testing.T) {
+	meta := func(version string) map[string]any {
+		return map[string]any{
+			"name":      "sh.helm.release.v1.app.v" + version,
+			"namespace": "apps",
+			"labels":    map[string]string{"name": "app", "owner": "helm", "status": "deployed", "version": version},
+		}
+	}
+
+	c := fakeAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
+		const list = "/api/v1/namespaces/apps/secrets"
+
+		if r.URL.Path != list || !strings.Contains(r.Header.Get("Accept"), "as=PartialObjectMetadataList") {
+			t.Errorf("unexpected API request %s %s (Accept: %s)", r.Method, r.URL.String(), r.Header.Get("Accept"))
+			http.NotFound(w, r)
+
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"kind":       "PartialObjectMetadataList",
+			"apiVersion": "meta.k8s.io/v1",
+			"metadata":   map[string]any{},
+			"items": []any{
+				map[string]any{"kind": "PartialObjectMetadata", "apiVersion": "meta.k8s.io/v1", "metadata": meta("1")},
+				map[string]any{"kind": "PartialObjectMetadata", "apiVersion": "meta.k8s.io/v1", "metadata": meta("x")},
+			},
+		})
+	})
+
+	got, err := c.History(context.Background(), "app", "apps", "secret", 10*time.Second)
+	if err == nil || !strings.Contains(err.Error(), `"sh.helm.release.v1.app.vx"`) || !strings.Contains(err.Error(), `unparseable version label "x"`) {
+		t.Errorf("History = %+v, %v; want an error naming the malformed storage object", got, err)
 	}
 }

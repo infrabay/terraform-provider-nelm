@@ -7,8 +7,8 @@ import (
 	"runtime/debug"
 	"time"
 
-	"github.com/werf/nelm/pkg/action"
-	"github.com/werf/nelm/pkg/common"
+	"github.com/werf/nelm/v2/pkg/action"
+	"github.com/werf/nelm/v2/pkg/common"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -30,7 +30,7 @@ func (c *Client) Render(ctx context.Context, spec ReleaseSpec, timeout time.Dura
 		return nil, c.clusterErr
 	}
 
-	result, err := c.chartRender(ctx, "nelm-render-", spec, timeout, nil, func(opts *action.ChartRenderOptions) {
+	result, err := c.chartRender(ctx, "nelm-render-", spec, timeout, true, nil, func(opts *action.ChartRenderOptions) {
 		opts.KubeConnectionOptions = c.toKubeConnectionOptions()
 		opts.ReleaseStorageDriver = renderStorageDriver(spec)
 		opts.Remote = true
@@ -54,8 +54,10 @@ func (c *Client) Render(ctx context.Context, spec ReleaseSpec, timeout time.Dura
 // chartRender runs action.ChartRender for spec in a fresh per-op temp dir
 // (opDirPrefix) and returns its result: the shared plumbing of Render and
 // Template. It resolves the chart reference, writes the values files and the
-// registry config into the op dir, fetches a remote chart, and fills in the
-// options every render needs; configure then sets the mode-specific ones
+// registry config into the op dir, fetches a remote chart and checks the
+// chart (fetchChart, which builds a chart directory's locked dependencies
+// when buildDependencies says nelm's render will), and fills in the
+// options every render needs (renderOptions); configure then sets the mode-specific ones
 // (Remote, the kube connection, the release storage, capabilities). Every
 // option configure leaves alone keeps the value set here. prepare, when not
 // nil, may then change the options (Template has nelm load a local chart
@@ -75,6 +77,7 @@ func (c *Client) chartRender(
 	opDirPrefix string,
 	spec ReleaseSpec,
 	timeout time.Duration,
+	buildDependencies bool,
 	prepare func(opts *action.ChartRenderOptions) error,
 	configure func(opts *action.ChartRenderOptions),
 ) (*action.ChartRenderResultV2, error) {
@@ -99,41 +102,20 @@ func (c *Client) chartRender(
 		return nil, err
 	}
 
-	if timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, timeout)
-		defer cancel()
-	}
+	ctx, cancel := withOperationDeadline(ctx, timeout)
+	defer cancel()
 
 	repoOpts := chartRepoOptions(repoURL, timeout)
 
-	chartPath, err := fetchChart(ctx, opDir, chartRef, spec.Version, repoOpts, registryConfig, timeout)
-	if err != nil {
-		return nil, err
-	}
-
+	// Captured from the chart fetch on, as in Plan.
 	ctx, buf := captureCtx(ctx)
 
-	// OutputFilePath is load-bearing: ChartRender ignores OutputNoPrint (nelm
-	// v1.26.2 through v1.29.0 only declare it) and, with no OutputFilePath,
-	// prints every rendered manifest — Secret data included — to os.Stdout,
-	// which inside a plugin process is a pipe Terraform core logs at WARN.
-	// The printout goes to a file in the 0700 opDir instead, removed with it
-	// by the deferred cleanup. OutputNoPrint stays set for when nelm starts
-	// honoring it.
-	opts := action.ChartRenderOptions{
-		ChartRepoConnectionOptions: repoOpts,
-		ValuesOptions:              valuesOpts,
-
-		Chart:                   chartPath,
-		ChartVersion:            spec.Version,
-		OutputFilePath:          filepath.Join(opDir, "render.yaml"),
-		OutputNoPrint:           true,
-		RegistryCredentialsPath: registryConfig,
-		ReleaseName:             spec.Name,
-		ReleaseNamespace:        spec.Namespace,
-		TempDirPath:             opDir,
+	chartPath, err := fetchChart(ctx, opDir, chartRef, spec.Version, repoOpts, registryConfig, buildDependencies)
+	if err != nil {
+		return nil, tailErr(err, buf)
 	}
+
+	opts := renderOptions(spec, chartPath, repoOpts, valuesOpts, registryConfig, opDir)
 
 	configure(&opts)
 
@@ -143,6 +125,39 @@ func (c *Client) chartRender(
 	}
 
 	return result, nil
+}
+
+// renderOptions builds the action.ChartRenderOptions every render shares
+// (chartRender's configure adds the mode-specific ones). The options pinned
+// for Plan and Install (installOptions, runtimeOptions) are pinned here too
+// where ChartRender has them, so the render Plan compares against renders
+// what Install deploys: DropInvalidAnnotationsAndLabels, DefaultPatchesDisable
+// and DockerConfig. ChartRender has no resource validation to turn off.
+//
+// OutputFilePath is load-bearing: ChartRender ignores OutputNoPrint (nelm
+// v1.26.2 through v2.4.0 only declare it) and, with no OutputFilePath,
+// prints every rendered manifest — Secret data included — to os.Stdout,
+// which inside a plugin process is a pipe Terraform core logs at WARN. The
+// printout goes to a file in the 0700 opDir instead, removed with it by the
+// caller's deferred cleanup. OutputNoPrint stays set for when nelm starts
+// honoring it.
+func renderOptions(spec ReleaseSpec, chartPath string, repoOpts common.ChartRepoConnectionOptions, valuesOpts common.ValuesOptions, registryConfig, opDir string) action.ChartRenderOptions {
+	return action.ChartRenderOptions{
+		ChartRepoConnectionOptions: repoOpts,
+		ValuesOptions:              valuesOpts,
+
+		Chart:                           chartPath,
+		ChartVersion:                    spec.Version,
+		DefaultPatchesDisable:           true,
+		DockerConfig:                    dockerConfigDir(),
+		DropInvalidAnnotationsAndLabels: true,
+		OutputFilePath:                  filepath.Join(opDir, "render.yaml"),
+		OutputNoPrint:                   true,
+		RegistryCredentialsPath:         registryConfig,
+		ReleaseName:                     spec.Name,
+		ReleaseNamespace:                spec.Namespace,
+		TempDirPath:                     opDir,
+	}
 }
 
 // chartRenderAction is the nelm call runChartRender bounds. Tests replace it

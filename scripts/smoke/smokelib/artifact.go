@@ -7,12 +7,12 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/werf/nelm/pkg/common"
-	"github.com/werf/nelm/pkg/plan"
+	"github.com/werf/nelm/v2/pkg/action"
+	"github.com/werf/nelm/v2/pkg/common"
 )
 
-// DecodedArtifact mirrors plan.PlanArtifact but nests the actually-decoded
-// plan.PlanArtifactData in place of the opaque DataRaw JSON-string field, so
+// DecodedArtifact mirrors action.PlanArtifact but nests the actually-decoded
+// action.PlanArtifactData in place of the opaque DataRaw JSON-string field, so
 // json.MarshalIndent on it produces a genuinely readable fixture (a plain
 // text editor / `jq` can walk into `.data.changes[].after` directly instead
 // of unescaping a JSON-in-a-string blob). Every "*.decoded.json" fixture
@@ -21,17 +21,17 @@ import (
 // (CopyFile of the exact bytes nelm wrote) — that is the artifact AS THE
 // PROVIDER WILL ENCOUNTER IT, gzip envelope and DataRaw JSON-string and all.
 type DecodedArtifact struct {
-	APIVersion string                   `json:"apiVersion"`
-	DeployType common.DeployType        `json:"deployType"`
-	Encrypted  bool                     `json:"encrypted"`
-	Release    plan.PlanArtifactRelease `json:"release"`
-	Timestamp  string                   `json:"timestamp"`
-	Data       *plan.PlanArtifactData   `json:"data"`
+	APIVersion string                     `json:"apiVersion"`
+	DeployType common.DeployType          `json:"deployType"`
+	Encrypted  bool                       `json:"encrypted"`
+	Release    action.PlanArtifactRelease `json:"release"`
+	Timestamp  string                     `json:"timestamp"`
+	Data       *action.PlanArtifactData   `json:"data"`
 }
 
-// Decode converts a *plan.PlanArtifact (as returned by ReadArtifact) into
+// Decode converts a *action.PlanArtifact (as returned by ReadArtifact) into
 // its fixture-friendly, fully-nested JSON form.
-func Decode(artifact *plan.PlanArtifact) *DecodedArtifact {
+func Decode(artifact *action.PlanArtifact) *DecodedArtifact {
 	return &DecodedArtifact{
 		APIVersion: artifact.APIVersion,
 		DeployType: artifact.DeployType,
@@ -42,15 +42,16 @@ func Decode(artifact *plan.PlanArtifact) *DecodedArtifact {
 	}
 }
 
-// ReadArtifact reads+gunzips+JSON-decodes a whole plan artifact with nelm's
-// own plan.ReadPlanArtifact (no secretKey/secretWorkDir — CONTRACTS.md: no
+// ReadArtifact reads+gunzips+JSON-decodes a whole plan artifact file the
+// nelm CLI wrote (`nelm release plan install --save-plan`) with nelm's own
+// action.ReadPlanArtifact (no secretKey/secretWorkDir — CONTRACTS.md: no
 // SecretKey/WERF_SECRET_KEY anywhere in this codebase, werf secret values are
-// out of scope for v1). Production decodes only deployType and data.changes
-// (internal/nelmclient readPlanArtifact). Before nelm v1.31.2 nelm's reader
-// failed on an artifact in which any object's dry-run apply failed (issue #8,
-// werf/nelm#746).
-func ReadArtifact(ctx context.Context, path string) (*plan.PlanArtifact, error) {
-	artifact, err := plan.ReadPlanArtifact(ctx, path, "", "")
+// out of scope). Production reads no artifact file: nelm v2's
+// action.ReleasePlanInstall returns the artifact in memory, and the provider
+// uses only its deployType and data.changes (internal/nelmclient
+// planResult).
+func ReadArtifact(ctx context.Context, path string) (*action.PlanArtifact, error) {
+	artifact, err := action.ReadPlanArtifact(ctx, path, "", "")
 	if err != nil {
 		return nil, fmt.Errorf("read plan artifact %s: %w", path, err)
 	}

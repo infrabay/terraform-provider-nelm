@@ -78,10 +78,35 @@ charts with Nelm, so a few chart patterns behave differently from
   `<name>-<version>.tgz` archive for it (or only one the chart's
   `.helmignore` excludes), Nelm's chart loader downloads it on each
   machine (each CI run without a warm `~/.werf` cache), updating every
-  repository in your Helm configuration and writing progress output to the
-  Terraform log, where `helm_release` fails without
+  repository in your Helm configuration, where `helm_release` fails without
   `dependency_update = true`. Vendor the archives
   (`helm dependency build`) first (see
+  [Known limitations](https://github.com/infrabay/terraform-provider-nelm/blob/main/docs/guides/known-limitations.md#chart-versions-and-crds)).
+- **Helm 4 rendering.** Nelm v2 renders with Helm 4.2. Where your
+  `hashicorp/helm` version renders with Helm 3, compare Helm 3's
+  `helm template` with `nelm chart render` (or `nelm_template`) for every
+  chart and set of values, and look for:
+  - fields set to `null` on purpose: Nelm v2 (not Helm) removes explicit
+    `null` values from every rendered object, so a field a chart nulls out
+    to clear a default is absent instead;
+  - `values.schema.json` without `$schema`: it is checked as JSON Schema
+    2020-12 (Helm 3 used draft-07), so values it accepted can fail
+    the plan; add `"$schema": "http://json-schema.org/draft-07/schema#"`
+    to keep draft-07;
+  - `export-values` in `Chart.yaml` (a werf extension Helm ignores) and
+    `import-values`: Nelm v2 applies them to `values` and `set` too, so a
+    subchart key you set directly loses to a parent value exported to it;
+    set the parent key instead;
+  - `.Capabilities.HelmVersion`, which reports Helm 4;
+  - a `ts/` directory with TypeScript sources: Nelm renders it as well
+    (with Node.js 26 or newer), where Helm ignores it.
+- **Custom resources with a `Ready` condition** (or another condition
+  Nelm's readiness tracker recognizes), and
+  `werf.io/deploy-dependency-*` annotations on objects outside the
+  release: Nelm waits for them, where `helm_release` does not (see
+  [Readiness tracking and `wait`](https://github.com/infrabay/terraform-provider-nelm/blob/main/docs/resources/release.md#readiness-tracking-and-wait)).
+- **A `.werf-data` directory** (a chart published by werf v3 or Nelm v2):
+  such charts are refused (see
   [Known limitations](https://github.com/infrabay/terraform-provider-nelm/blob/main/docs/guides/known-limitations.md#chart-versions-and-crds)).
 
 ## The one-apply recipe
@@ -311,7 +336,7 @@ added or changed, or the removal of something the chart rendered under
 | `set_list`, `set_wo` | — | Express them in `values` (or `set` with `type = "json"`). |
 | `max_history` | `release_history_limit` | Not the same default — see [History limit](#history-limit). |
 | `timeout` (seconds), `timeouts = { ... }` | `timeouts { create, update, delete }` | A block, written without `=`; Go durations, e.g. `"600s"` or `"10m"`. |
-| `atomic` | `auto_rollback` | Covers only part of `atomic`: no rollback when `timeouts` expires, and a failed first install is not uninstalled — see [`auto_rollback` vs `helm_release`'s `atomic`](https://github.com/infrabay/terraform-provider-nelm/blob/main/docs/resources/release.md#auto_rollback-vs-helm_releases-atomic). |
+| `atomic` | `auto_rollback` | Rolls back after a failure or an expired `timeouts`, with a budget of its own (a failed apply can take about twice `timeouts`, with or without `auto_rollback`), but a failed first install is not uninstalled — see [`auto_rollback` vs `helm_release`'s `atomic`](https://github.com/infrabay/terraform-provider-nelm/blob/main/docs/resources/release.md#auto_rollback-vs-helm_releases-atomic). |
 | `skip_crds` | `no_install_crds` | |
 | `take_ownership` | `force_adoption` | |
 | `upgrade_install` | `adopt_existing` | Create-only opt-in; prefer `import`. |
@@ -569,7 +594,7 @@ in the first plan.
 | `values` | `values` | Same list of YAML documents. |
 | `set`, `set_sensitive` | `set`, `set_sensitive` | Same `{ name, value, type }` objects; `type` also accepts `"json"`. Lists: entries of one `type` are applied in list order, but Nelm applies the types in a fixed order (`json`, `auto`, `string`, `literal`), so an earlier `type = "string"` entry overrides a later same-name `auto` one. `set_sensitive` wins over `set` on a name conflict. See [Values precedence](https://github.com/infrabay/terraform-provider-nelm/blob/main/docs/resources/release.md#values-precedence). |
 | `set_list`, `set_wo` | — | Express them in `values` (or `set` with `type = "json"`). |
-| `kube_version` | `kube_version` | Offline only: an error together with `validate = true`, where `helm_template` ignores it. Unset, it is Nelm's default (`1.20.0` in Nelm 1.27), the same as `helm_template`'s; set it to the target cluster's version. |
+| `kube_version` | `kube_version` | Offline only: an error together with `validate = true`, where `helm_template` ignores it. Unset, it is `1.20.0`, as in `helm_template`; set it to the target cluster's version. |
 | `api_versions` | `api_versions` | Also added with `validate = true`, where `helm_template` ignores them. |
 | `include_crds` | `include_crds` | |
 | `skip_tests` | `skip_tests` | Same test hooks (`helm.sh/hook` `test` or `test-success`, case-insensitive like Helm). |
@@ -639,12 +664,13 @@ in the first plan.
   chart renders none, labels and annotations whose value is not a string
   dropped, a `Secret`'s `stringData` folded into base64 `data` (a
   `yamldecode(...).stringData` reference breaks), `List` objects replaced by
-  their items. The objects come as the `crds/` objects (with
-  `include_crds`), then hooks, then the rest, where `helm_template` puts the
-  hooks last, and each group is sorted alphabetically by kind and name, not
-  in Helm's install order (a `Namespace` comes after the `Deployment` in
-  it), so a consumer that applies `manifest` as is cannot rely on the order
-  for dependencies. See the data source's
+  their items. The objects come as the CustomResourceDefinitions (from
+  `crds/` with `include_crds`, or from `templates/`), then every other
+  object, hooks among them, where `helm_template` puts the hooks last, and
+  each group is sorted alphabetically by kind and name, not in Helm's
+  install order (a `Namespace` comes after the `Deployment` in it), so a
+  consumer that applies `manifest` as is cannot rely on the order for
+  dependencies. See the data source's
   [Output format](https://github.com/infrabay/terraform-provider-nelm/blob/main/docs/data-sources/template.md#output-format).
 - **No notes.** There is no `notes` attribute.
 - **Every render is a first install, as with `helm_template`.**

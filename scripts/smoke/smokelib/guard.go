@@ -19,8 +19,8 @@ import (
 	"net/url"
 	"os"
 
-	"github.com/werf/nelm/pkg/common"
-	"github.com/werf/nelm/pkg/kube"
+	"github.com/werf/nelm/v2/pkg/common"
+	"github.com/werf/nelm/v2/pkg/kube"
 )
 
 // OrbstackContext is the ONLY kubeconfig context any smoke program is ever
@@ -49,12 +49,13 @@ func MustGuardOrbstack(ctx context.Context) *kube.KubeConfig {
 	connOpts := ConnectionOptions()
 	// Mirrors what every action.Release* function does internally
 	// (applyRelease*OptionsDefaults -> KubeConnectionOptions.ApplyDefaults):
-	// defaults KubeConfigPaths to ~/.kube/config when unset. We call
+	// splits KubeConfigPaths entries on the path-list separator and defaults
+	// KubeConfigPaths to ~/.kube/config when unset. We call
 	// kube.NewKubeConfig directly (not through an action func), so we must
 	// replicate this default ourselves or context resolution fails.
 	connOpts.ApplyDefaults(homeDir)
 
-	kubeConfig, err := kube.NewKubeConfig(ctx, connOpts.KubeConfigPaths, kube.KubeConfigOptions{
+	kubeConfig, err := kube.NewKubeConfig(ctx, kube.KubeConfigOptions{
 		KubeConnectionOptions: connOpts,
 	})
 	if err != nil {
