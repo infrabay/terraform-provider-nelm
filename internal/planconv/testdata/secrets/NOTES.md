@@ -15,9 +15,8 @@ redacted by nelm itself -- redaction is the CONSUMER's responsibility):
 
     ...},"config":{"configMap":{"sensitivePathsAnnotation":true},"secret":{"password":"s3cr3t-fake-9f2c"}},"manifest":"# Source: basic/template...
 
-This is why CONTRACTS.md mandates: plan artifacts are read and deleted in
-the SAME function call frame, under a 0700 per-op temp dir, and never
-persist past that call.
+This is why the provider never writes a plan artifact file: with nelm v2
+it takes the plan from action.ReleasePlanInstall in memory (CONTRACTS.md).
 
 ### Where exactly the fake password appears (precise, checked by hand)
 

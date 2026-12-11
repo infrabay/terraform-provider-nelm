@@ -143,14 +143,24 @@ in the provider's repository; its chart is
   in cleartext in `manifest`, `manifests` and `crds`. Error messages are
   scrubbed of it as in `nelm_release`. See nested schema below.
 - `kube_version` (String) Kubernetes version an offline render reports as
-  `.Capabilities.KubeVersion` (e.g. `"1.31.0"`). Defaults to Nelm's offline
-  default, `1.20.0` in Nelm 1.27 — the same default `helm_template` uses: a
-  chart whose `Chart.yaml` `kubeVersion` requires a newer cluster then fails
-  to render (`chart requires kubeVersion: ... which is incompatible with
-  Kubernetes v1.20.0`), and a chart that picks API versions by Kubernetes
-  version renders the old ones. Set it to the version of the cluster the
-  manifests are meant for. Cannot be set together with `validate = true`,
-  which uses the cluster's version.
+  `.Capabilities.KubeVersion` (e.g. `"1.31.0"`), completed to a full
+  version with a `v` prefix (`"1.31"` reaches templates as `v1.31.0`).
+  Defaults to `1.20.0`, `helm_template`'s default and Nelm v1's (Nelm v2's
+  own default, `1.36.0` in Nelm v2.4.0, is not used): a chart whose
+  `Chart.yaml` `kubeVersion` excludes it fails to render (`chart requires
+  kubeVersion: ... which is incompatible with Kubernetes v1.20.0`), and a
+  chart that picks API versions by Kubernetes version renders the oldest
+  ones. Set it to the version of the cluster the manifests are meant for.
+  A version with a suffix (`1.30.0-rc.1`, `1.30.4-gke.100`) is checked
+  against the chart's `kubeVersion` without it, so `>=1.25.0` accepts it
+  (Nelm v1 checked the whole version, a semver prerelease, and refused it
+  unless the constraint allowed prereleases, as `>=1.25.0-0` does; a
+  constraint with a prerelease bound, such as `>=1.30.0-rc.0 <1.30.0`, can
+  now refuse a version Nelm v1 accepted). `{{ .Capabilities.KubeVersion }}`
+  prints it without the suffix and without build metadata (`+gke.100`),
+  while `.Capabilities.KubeVersion.Version` keeps both, as before.
+  Cannot be set together with `validate = true`, which uses the cluster's
+  version (checked and printed whole, as before).
 - `api_versions` (List of String) Extra API versions added to
   `.Capabilities.APIVersions` (e.g. `"monitoring.coreos.com/v1"`), offline
   and with `validate = true` alike.
@@ -290,9 +300,15 @@ warning messages are scrubbed of `set_sensitive` values the same way as
 **Offline** (`validate = false`, the default), the render never contacts a
 cluster, and the templates see:
 
-- `.Capabilities.KubeVersion`: `kube_version`, or Nelm's default (`1.20.0`
-  in Nelm 1.27, the same as `helm_template`'s).
+- `.Capabilities.KubeVersion`: `kube_version`, or `v1.20.0`
+  (`helm_template`'s default).
 - `.Capabilities.APIVersions`: Nelm's built-in set plus `api_versions`.
+  The built-in set follows the Kubernetes client libraries Nelm is built
+  with (client-go 0.35.3 in Nelm v2.4.0; Nelm v1 had 0.29.3): it no longer
+  has `networking.k8s.io/v1alpha1` and `resource.k8s.io/v1alpha2`, and has
+  `resource.k8s.io/v1`, `resource.k8s.io/v1beta1`,
+  `resource.k8s.io/v1beta2`, `resource.k8s.io/v1alpha3`,
+  `coordination.k8s.io/v1alpha2` and `storagemigration.k8s.io/v1beta1`.
 - `lookup`: always empty, as in `helm template`.
 - `.Release.IsInstall` true, `.Release.IsUpgrade` false and
   `.Release.Revision` 1.
@@ -387,13 +403,15 @@ template's own text (and with `helm_template`'s output):
   `namespace` where the template wrote none (see [Namespaces](#namespaces));
 - a `Secret`'s `stringData` is folded into `data`, base64-encoded;
 - a `List` (`kind: List` or a typed `*List`) is replaced by its items;
-- the objects come in Nelm's order: the objects of `crds/` directories
-  (with `include_crds`), then hooks, then everything else, each group
-  sorted alphabetically by kind, then API group, version, namespace and
-  name — neither Helm's install order nor the order Nelm deploys in. A
-  consumer that applies `manifest` as is (`kubectl apply -f`) cannot rely
-  on it for dependencies: a `Namespace` comes after the `Deployment` that
-  lives in it. `helm_template` puts the hooks last;
+- the objects come in Nelm v2's order: every CustomResourceDefinition
+  first (from `crds/` with `include_crds`, or from `templates/`), then
+  every other object, hooks among them, each group sorted alphabetically
+  by kind, then API group, version, namespace and name — neither Helm's
+  install order nor the order Nelm deploys in. A consumer that applies
+  `manifest` as is (`kubectl apply -f`) cannot rely on it for
+  dependencies: a `Namespace` comes after the `Deployment` that lives in
+  it. `helm_template` puts the hooks last. Before this provider moved to
+  Nelm v2 the `crds/` objects came first, then hooks, then the rest;
 - `crds` has one element per object, where `helm_template` returns each
   `crds/` file's text.
 

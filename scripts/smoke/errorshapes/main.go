@@ -12,8 +12,9 @@
 //  2. The exact error text for a bare relative chart directory name that
 //     doesn't exist on disk and isn't a valid remote ref either.
 //  3. The exact error text for an oci:// / repo/name chart reference when
-//     FeatGateRemoteCharts is NOT enabled (this harness never enables
-//     it, matching CONTRACTS.md's global-state rules).
+//     nelm v1's FeatGateRemoteCharts is NOT enabled. nelm v2 has no such
+//     gate and downloads the reference, so with a nelm v2 CLI this capture
+//     records a download error instead (see scripts/smoke/README.md).
 //
 // IMPORTANT: nelm's connectivity check (kube.NewClientFactory) runs BEFORE
 // any chart loading, so captures (2) and (3) need a REACHABLE cluster to

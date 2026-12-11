@@ -16,9 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/werf/nelm/pkg/action"
-	"github.com/werf/nelm/pkg/common"
-	"github.com/werf/nelm/pkg/helm/pkg/werf/helmopts"
+	"github.com/werf/nelm/v2/pkg/action"
+	"github.com/werf/nelm/v2/pkg/common"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -82,9 +81,9 @@ func findTemplateObject(t *testing.T, objs []TemplateObject, kind, name string) 
 // Client the provider hands out — a configured one, the no-connection one,
 // and the unknown-config placeholder whose registries are known — and checks
 // every object comes back (the standalone CRD, both hooks, the helm test Pod
-// included, and the subchart's object) with nelm's path and flags, in nelm's
-// order: standalone CRDs, hooks, then the rest, each group sorted by kind and
-// name. An offline render never contacts a cluster: HOME and KUBECONFIG point
+// included, and the subchart's object) with nelm's path and flags, in nelm
+// v2's order: CustomResourceDefinitions first, then every other object,
+// hooks among them, sorted by kind, group, version, namespace and name. An offline render never contacts a cluster: HOME and KUBECONFIG point
 // at a kubeconfig whose current-context is a counting fake API server.
 func TestTemplate_Offline(t *testing.T) {
 	ctx := context.Background()
@@ -102,9 +101,9 @@ func TestTemplate_Offline(t *testing.T) {
 	want := []templateObjectSummary{
 		{Path: filepath.Join("template", "crds", "widget.yaml"), Kind: "CustomResourceDefinition", Name: "widgets.example.com", StandaloneCRD: true},
 		{Path: "template/templates/hooks.yaml", Kind: "ConfigMap", Name: "tmpl-pre-install", Hook: true},
-		{Path: "template/templates/hooks.yaml", Kind: "Pod", Name: "tmpl-test", Hook: true},
 		{Path: "template/charts/sub/templates/configmap.yaml", Kind: "ConfigMap", Name: "tmpl-sub"},
 		{Path: "template/templates/configmap.yaml", Kind: "ConfigMap", Name: "tmpl-template"},
+		{Path: "template/templates/hooks.yaml", Kind: "Pod", Name: "tmpl-test", Hook: true},
 		{Path: "template/templates/secret.yaml", Kind: "Secret", Name: "tmpl-template"},
 	}
 
@@ -169,7 +168,7 @@ func TestTemplate_OfflineCapabilities(t *testing.T) {
 			name: "defaults",
 			opts: TemplateOptions{},
 			want: map[string]string{
-				"kubeVersion":  "v" + common.DefaultLocalKubeVersion,
+				"kubeVersion":  "v1.20.0",
 				"hasWidgetAPI": "false",
 				"isUpgrade":    "false",
 				"revision":     "1",
@@ -199,6 +198,84 @@ func TestTemplate_OfflineCapabilities(t *testing.T) {
 			for key, want := range tt.want {
 				got, _, _ := unstructured.NestedString(cm.Object.Object, "data", key)
 				if got != want {
+					t.Errorf("data.%s = %q, want %q", key, got, want)
+				}
+			}
+		})
+	}
+}
+
+// TestTemplate_KubeVersionSuffixes pins how an offline render treats a
+// kube_version with a suffix ("-rc.1", "-gke.100", "+gke.100"), which nelm
+// v1 and nelm v2 treat differently and the provider cannot pin. nelm v2
+// (Helm 4's ParseKubeVersion) checks the chart's kubeVersion constraint
+// against the version without its suffix, and {{ .Capabilities.KubeVersion }}
+// prints it so, while .Capabilities.KubeVersion.Version keeps the suffix.
+// nelm v1 (Helm 3) checked and printed the whole version: a prerelease,
+// which a constraint without a prerelease of its own never matches, so it
+// refused the first two cases and rendered the third, and its
+// {{ .Capabilities.KubeVersion }} printed the suffix. Build metadata
+// ("+gke.100") never counted in the check. A render with validate = true
+// uses the cluster's version, which nelm v2 checks and prints whole.
+func TestTemplate_KubeVersionSuffixes(t *testing.T) {
+	ctx := context.Background()
+
+	if err := Init(ctx); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+
+	isolateHome(t)
+
+	c := NewClient(Config{})
+
+	tests := []struct {
+		kubeVersion, constraint string
+		// wantRefused: nelm refuses the chart for its kubeVersion; else the
+		// render shows wantString as .Capabilities.KubeVersion.
+		wantRefused bool
+		wantString  string
+	}{
+		// nelm v1: refused.
+		{kubeVersion: "1.30.0-rc.1", constraint: ">=1.30.0", wantString: "v1.30.0"},
+		{kubeVersion: "1.30.4-gke.100", constraint: ">=1.25.0", wantString: "v1.30.4"},
+		// nelm v1: rendered.
+		{kubeVersion: "1.30.0-rc.1", constraint: ">=1.30.0-rc.0 <1.30.0", wantRefused: true},
+		// Alike in both.
+		{kubeVersion: "1.30.0-rc.1", constraint: ">=1.30.0-0", wantString: "v1.30.0"},
+		{kubeVersion: "1.30.4+gke.100", constraint: ">=1.25.0", wantString: "v1.30.4"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.kubeVersion+" "+tt.constraint, func(t *testing.T) {
+			chart := filepath.Join(t.TempDir(), "kv")
+			writeChartFiles(t, chart, map[string]string{
+				"Chart.yaml": fmt.Sprintf("apiVersion: v2\nname: kv\nversion: 0.1.0\nkubeVersion: %q\n", tt.constraint),
+				"templates/cm.yaml": "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: kv\ndata:\n" +
+					"  string: \"{{ .Capabilities.KubeVersion }}\"\n" +
+					"  version: {{ .Capabilities.KubeVersion.Version | quote }}\n",
+			})
+
+			spec := ReleaseSpec{Name: "kv", Namespace: "default", Chart: chart}
+
+			objs, err := c.Template(ctx, spec, TemplateOptions{KubeVersion: tt.kubeVersion}, 30*time.Second)
+
+			if tt.wantRefused {
+				if want := "chart requires kubeVersion: " + tt.constraint; err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("Template: err = %v, want %q", err, want)
+				}
+
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("Template: %v", err)
+			}
+
+			cm := findTemplateObject(t, objs, "ConfigMap", "kv")
+
+			want := map[string]string{"string": tt.wantString, "version": normalizeKubeVersion(tt.kubeVersion)}
+			for key, want := range want {
+				if got, _, _ := unstructured.NestedString(cm.Object.Object, "data", key); got != want {
 					t.Errorf("data.%s = %q, want %q", key, got, want)
 				}
 			}
@@ -256,16 +333,21 @@ func TestTemplate_YAMLMatchesNelmPrintout(t *testing.T) {
 
 	printout := filepath.Join(dir, "render.yaml")
 
+	// The options Template pins (renderOptions) are pinned here too, and
+	// LocalKubeVersion is the normalized v1.30.0 Template passes nelm
+	// (normalizeKubeVersion): nelm v2 passes the version through as given.
 	if _, err := action.ChartRender(ctx, action.ChartRenderOptions{
-		ValuesOptions:      common.ValuesOptions{ValuesFiles: []string{valuesFile}},
-		Chart:              chart,
-		ExtraAPIVersions:   opts.APIVersions,
-		LocalKubeVersion:   opts.KubeVersion,
-		OutputFilePath:     printout,
-		ReleaseName:        "tmpl",
-		ReleaseNamespace:   "default",
-		ShowStandaloneCRDs: true,
-		TempDirPath:        dir,
+		ValuesOptions:                   common.ValuesOptions{ValuesFiles: []string{valuesFile}},
+		Chart:                           chart,
+		DefaultPatchesDisable:           true,
+		DropInvalidAnnotationsAndLabels: true,
+		ExtraAPIVersions:                opts.APIVersions,
+		LocalKubeVersion:                "v1.30.0",
+		OutputFilePath:                  printout,
+		ReleaseName:                     "tmpl",
+		ReleaseNamespace:                "default",
+		ShowStandaloneCRDs:              true,
+		TempDirPath:                     dir,
 	}); err != nil {
 		t.Fatalf("action.ChartRender: %v", err)
 	}
@@ -698,10 +780,12 @@ metadata:
 	// path.Join).
 	crdsPath := filepath.Join("crds", "crds", "crds.yaml")
 
+	// nelm v2 sorts the CRD first and every other object by kind, wherever
+	// it comes from.
 	want := []templateObjectSummary{
 		{Path: crdsPath, Kind: "CustomResourceDefinition", Name: "gizmos.example.com", StandaloneCRD: true},
-		{Path: crdsPath, Kind: "ServiceAccount", Name: "from-crds", StandaloneCRD: true},
 		{Path: "crds/templates/configmap.yaml", Kind: "ConfigMap", Name: "from-templates"},
+		{Path: crdsPath, Kind: "ServiceAccount", Name: "from-crds", StandaloneCRD: true},
 	}
 
 	if got := summarizeTemplateObjects(objs); !slices.Equal(got, want) {
@@ -1099,7 +1183,10 @@ data:
 
 		spec := ReleaseSpec{Name: "app", Namespace: "default", Chart: chart, Set: []string{"a=2"}}
 
-		result, err := NewClient(Config{}).chartRender(ctx, "nelm-template-", spec, 30*time.Second, prepare, func(*action.ChartRenderOptions) {})
+		// A render under the default type builds a directory's locked
+		// dependencies, as Render does; one under the stub type builds none,
+		// as Template does.
+		result, err := NewClient(Config{}).chartRender(ctx, "nelm-template-", spec, 30*time.Second, prepare == nil, prepare, func(*action.ChartRenderOptions) {})
 		if err != nil {
 			t.Fatalf("chartRender: %v", err)
 		}
@@ -1181,7 +1268,7 @@ func TestTemplate_SetsNoOptionTheStubIgnores(t *testing.T) {
 	}
 
 	for i, opts := range got {
-		if opts.LegacyChartType != helmopts.ChartTypeChartStub {
+		if opts.LegacyChartType != common.LegacyChartTypeChartStub {
 			t.Errorf("render %d: LegacyChartType = %q, want the chart stub type", i, opts.LegacyChartType)
 		}
 

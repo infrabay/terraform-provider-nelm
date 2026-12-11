@@ -122,11 +122,11 @@ jobs:
           go-version-file: 'go.mod'
           cache: true
       # Lists every vulnerability the provider's code can reach and fails on
-      # those that have a fixed version to move to. The one reachable through
-      # nelm's dependencies today, GO-2026-5932 (golang.org/x/crypto/openpgp
-      # is unmaintained; nelm's Helm provenance code imports it), has no fixed
-      # version, so a plain `govulncheck ./...` would fail every run without
-      # saying which findings are actionable.
+      # those that have a fixed version to move to. A finding without a fixed
+      # version is listed but cannot fail the job: no upgrade would fix it.
+      # None is reachable today. GO-2026-5932 (golang.org/x/crypto/openpgp is
+      # unmaintained), which Nelm v1's Helm provenance code reached, no longer
+      # applies: Nelm v2 uses github.com/ProtonMail/go-crypto/openpgp instead.
       - name: govulncheck
         shell: bash
         run: |

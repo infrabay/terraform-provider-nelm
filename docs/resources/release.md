@@ -96,9 +96,11 @@ in the provider's repository; its chart is
   attribute: `set_sensitive = [{ name = "db.password", value = var.pw }]`.
   See nested schema below.
 - `auto_rollback` (Boolean) Automatically roll back to the previous
-  deployed release on install failure. Only works if a previous release
-  successfully deployed. Defaults to `false`. Narrower than `helm_release`'s
-  `atomic`: there is no rollback when the `timeouts` budget expires, and a
+  deployed release on install failure, including when the `timeouts`
+  budget expires during the deploy. Only works if a previous release
+  successfully deployed. Defaults to `false`. The rollback, like the rest
+  of Nelm's failure handling with or without `auto_rollback`, gets a budget
+  of its own, so a failed apply can take about twice `timeouts`, and a
   failed first install is not uninstalled — see "`auto_rollback` vs
   `helm_release`'s `atomic`" below.
 - `wait` (Boolean) Wait for the release's resources to become ready
@@ -202,10 +204,13 @@ Optional block; all four are Go duration strings (e.g. `"20m"`):
 - `delete` (String) Timeout for the uninstall action backing Delete.
   Defaults to 5m.
 
-`create`, `update` and `read` also bound the remote-chart download that
-precedes each install and each plan-time diffing step, separately from the
-Nelm action itself; a stalled chart repository or registry fails the
-operation once the timeout expires instead of hanging it. Each HTTP request
+`create`, `update` and `read` also bound the chart download and dependency
+build that precede each install and each plan-time diffing step, together
+with the Nelm action after them (one budget for both); a stalled chart
+repository or registry fails the operation once the timeout expires
+instead of hanging it. Nelm's failure handling after a failed or timed-out
+install or uninstall gets a budget of its own, see "`auto_rollback` vs
+`helm_release`'s `atomic`" below. Each HTTP request
 to a classic chart repository is additionally capped at 2 minutes (Helm's
 default).
 
@@ -230,8 +235,8 @@ or actively misleading:
   done with `werf.io/*` annotations in the chart (see "Readiness tracking
   and `wait`" below). `timeout` is the `timeouts` block: `timeout = 300`
   becomes a `timeouts` block with `create = "5m"` and `update = "5m"`.
-- `atomic` — use `auto_rollback`, which only covers part of `atomic` (see
-  "`auto_rollback` vs `helm_release`'s `atomic`" below).
+- `atomic` — use `auto_rollback`, which does not uninstall a failed first
+  install (see "`auto_rollback` vs `helm_release`'s `atomic`" below).
 - `devel`, `verify`, `keyring`, `postrender`, `description`,
   `dependency_update`, write-only `set` variants — all out of scope for
   v1.
@@ -759,10 +764,16 @@ sensitive by definition; the opt-out is deliberately ignored.
 An object of any other kind annotated `werf.io/sensitive: "true"` (and no
 `werf.io/sensitive-paths`) enters `resources` reduced to its identity —
 `apiVersion`, `kind`, `metadata.name` and `metadata.namespace` — so none of
-its fields show up in plan output or state. This is Nelm's v1 behavior, and
-it holds even where `NELM_FEAT_FIELD_SENSITIVE` / `NELM_FEAT_PREVIEW_V2`
-are exported: the provider ignores Nelm's feature-gate environment
-variables (see the provider docs).
+its fields show up in plan output or state. This is Nelm v1's behavior,
+which the provider keeps on Nelm v2: Nelm v2's own diff hides only such an
+object's `data.*` and `stringData.*`, which would leave a custom resource's
+`spec` in cleartext.
+
+Both annotations are also recognized with any character in place of the
+dot (`werf-io/sensitive`, `werf-io/sensitive-paths`), as Nelm v1 matched
+them; Nelm v2 itself ignores those spellings. When an object carries more
+than one spelling, `"true"` on any of them redacts it, and the paths of all
+of them are redacted.
 
 ### Sensitive values in non-`Secret` resources
 
@@ -918,13 +929,34 @@ kind as ready at once:
   Zalando `postgresql`. An `ExternalSecret` reporting `Ready=False` or a
   `Degraded` Argo `Application` fails the apply within seconds. An operator
   chart such as kube-prometheus-stack now waits for its `Prometheus` and
-  `Alertmanager` to become available, so raise its `timeouts`.
+  `Alertmanager` to become available, so raise its `timeouts`. For these
+  kinds a missing status field keeps the resource pending.
+- **Other custom resources with a recognized condition** are awaited until
+  it is `True`. Nelm's generic tracker looks in `status.conditions` for the
+  type `Ready`, then `Success`, `Succeeded`, `Complete`, `Completed`,
+  `Finished`, `Finalized`, `Done`, `Available`, `Running`, `Ok`, `Active`,
+  `Live`, `Healthy`, `Started`, `Initialized` and `Approved`, each
+  capitalized, in lower case or in upper case (`Ready`, `ready`, `READY`;
+  no other mix of case), with the status `True`, `False` or
+  `Unknown`; the first one present decides, and `False` or `Unknown` keeps
+  the resource pending. With the provider on Nelm v1 only the lowercase
+  types (`ready`, `available`, …) were recognized, so a resource with the
+  usual `Ready` condition counted as ready at once unless the fields below
+  said otherwise; Nelm v2 has no option to restore that, for the release or
+  the provider.
 - **Any other resource** whose `status.phase`, `status.state`,
   `status.status` or `status.health` (or a `current*` variant) holds a
   recognized pending or failed word (`Pending`, `Progressing`, `Failed`,
-  `Error`, …) is awaited too. A custom resource without such a field,
-  including one that only reports a `Ready` condition, counts as ready at
-  once.
+  `Error`, …) is awaited too. A resource with none of these conditions or
+  fields counts as ready at once, also when its controller simply has not
+  set them yet when Nelm first looks: an absent condition is skipped, not
+  awaited.
+- **Objects outside the release named by a dependency annotation.** A
+  `werf.io/deploy-dependency-<name>` (or `delete-dependency-<name>`)
+  annotation whose `kind`, `version` and `name` match no object of the
+  release makes Nelm wait for that object in the cluster: to exist with
+  `state=present`, to be ready with `state=ready`. Add `external=false` to
+  the annotation to ignore such a target, as the provider on Nelm v1 did.
 - These generic resources fail after **4 minutes without any status
   change or event**, independent of `timeouts`. Deployments, StatefulSets,
   DaemonSets, Jobs and Pods have dedicated trackers without that cap.
@@ -949,7 +981,8 @@ else:
   Deployment is reported `deployed`, and `auto_rollback` has nothing to
   react to. Errors that are not readiness failures (the API server
   rejecting a manifest, a tracked hook failing) still fail the apply.
-- On Nelm 1.x, if such a failure hits a chart with an untracked object
+- With Nelm v2.4.0, which the provider is built on (the fix is expected
+  in Nelm 2.5.0), if such a failure hits a chart with an untracked object
   Nelm deletes on failure (a `hook-failed` delete policy), Nelm panics and
   the provider crashes; the plan warns about it. See
   [Known limitations](https://github.com/infrabay/terraform-provider-nelm/blob/main/docs/guides/known-limitations.md).
@@ -958,7 +991,11 @@ Per-resource overrides are annotations on the rendered manifest, set
 through the chart's templates or values:
 
 - `werf.io/track-termination-mode: NonBlocking` — never wait for this
-  resource (whatever `wait` says).
+  resource (whatever `wait` says), unless another object of the release
+  names it in a `werf.io/deploy-dependency-*` annotation with
+  `state=ready`: Nelm then tracks it anyway, so change that annotation to
+  `state=present` (the default, which waits only for the object to exist)
+  or remove it.
 - `werf.io/fail-mode: IgnoreAndContinueDeployProcess` — a failure of this
   resource does not fail the release. It does **not** end a wait for a
   resource that never becomes ready; only `NonBlocking` does.
@@ -987,24 +1024,32 @@ release. `werf.io/fail-mode` does not help.
 ### `auto_rollback` vs `helm_release`'s `atomic`
 
 `auto_rollback = true` rolls a failed upgrade back to the last `deployed`
-revision, like `atomic`, but only for a failure Nelm detects **while the
-operation is still inside its `timeouts` budget**: a resource failing
-readiness tracking (`CrashLoopBackOff`, `ImagePullBackOff`, probe failures
-beyond the allowed count, an `ExternalSecret` with `Ready=False`, …), a
-failing hook, or the API server rejecting a manifest. Two differences
-matter when migrating `atomic = true`:
+revision, like `atomic`: after a resource failing readiness tracking
+(`CrashLoopBackOff`, `ImagePullBackOff`, probe failures beyond the allowed
+count, an `ExternalSecret` with `Ready=False`, …), a failing hook, the API
+server rejecting a manifest (an admission policy or quota, for example),
+and when `timeouts.create`/`update` expires or the apply is interrupted
+(Ctrl-C) while Nelm applies the release's objects. Pods stuck `Pending`
+(unschedulable, or waiting for a node pool to scale up), an init container
+waiting on a dependency, a slow but progressing rollout and a long-running
+Job are not failures to the tracker: they end when the budget runs out,
+and the release is rolled back then. Two differences matter when
+migrating `atomic = true`:
 
-- **No rollback when `timeouts.create`/`update` expires.** Pods stuck
-  `Pending` (unschedulable, or waiting for a node pool to scale up), an
-  init container waiting on a dependency, a slow but progressing rollout
-  and a long-running Job are not failures to the tracker. They end only
-  when the budget runs out; Nelm then aborts the whole operation and its
-  rollback runs on the already-expired context, so nothing is rolled back.
-  The release is left `failed` (or `pending-upgrade`) with the new
-  revision's resources live, and the next apply retries the upgrade. Helm
-  rolls back after a timeout too, with a fresh timeout for the rollback.
-  Even for an early failure the rollback gets only what is left of the
-  same budget, so size `timeouts` well above the expected rollout time.
+- **The rollback has a budget of its own, so the apply can take about
+  twice `timeouts`.** When the deploy fails or its timeout expires, Nelm
+  runs the failure handling and the rollback with a fresh timeout equal to
+  the one the install started with (what was left of `timeouts.create` or
+  `update` after the provider's own checks), and waits for it at most that
+  long plus 10 seconds. Nelm's failure handling gets this budget without
+  `auto_rollback` too, and so does a failed destroy; the chart download,
+  dependency build, planning and deploy before it share the first
+  `timeouts` budget. With `timeouts { update = "10m" }` a rollout that
+  never becomes ready is rolled back and the apply returns after at most
+  about 20 minutes and 10 seconds. Helm's `atomic` also rolls back with a
+  fresh timeout. A timeout that fires before Nelm starts applying (while
+  it plans) ends the apply at once, with nothing to roll back. Size CI job
+  limits for twice the expected rollout.
 - **A failed first install is not uninstalled.** With no previous
   `deployed` revision there is nothing to roll back to: the failed release
   and its resources stay in the cluster, and the Terraform resource is

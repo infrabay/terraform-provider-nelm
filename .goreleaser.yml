@@ -47,6 +47,14 @@ builds:
 archives:
   - formats: [zip]
     name_template: '{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}'
+    # GoReleaser's default files, plus the Apache-2.0 notices for the code
+    # copied from Nelm (internal/nelmclient/localchartfiles.go,
+    # registryclient.go), which the binary contains.
+    files:
+      - LICENSE*
+      - README*
+      - CHANGELOG*
+      - THIRD_PARTY_NOTICES
 
 checksum:
   extra_files:

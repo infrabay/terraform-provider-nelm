@@ -9,8 +9,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/types"
-	"github.com/werf/nelm/pkg/plan"
-	"github.com/werf/nelm/pkg/resource/spec"
+	"github.com/werf/nelm/v2/pkg/plan"
+	"github.com/werf/nelm/v2/pkg/resource/spec"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	k8sschema "k8s.io/apimachinery/pkg/runtime/schema"
 
@@ -18,8 +18,8 @@ import (
 )
 
 // TestModifyPlan_DryApplyForbiddenWarnsBlindApply is the provider side of
-// issue #8 (nelmclient's TestPlanArtifact_DryApplyErrorIssue8 covers reading
-// such a plan back from nelm's artifact): a plan identity that may read but
+// issue #8 (nelmclient's TestPlanResult_DryApplyErrorIssue8 covers taking
+// such a plan from nelm's artifact): a plan identity that may read but
 // not patch clusterroles gets the dry-run apply of the release's ClusterRole
 // refused, and nelm plans it as a "blind apply" carrying that error. The
 // plan succeeds, the unchanged object plans no change, and the error

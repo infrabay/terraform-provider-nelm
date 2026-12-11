@@ -80,8 +80,10 @@ func templateDataSourceSchema(ctx context.Context) schema.Schema {
 			"kube_version": schema.StringAttribute{
 				Optional: true,
 				Description: `Kubernetes version the offline render reports as .Capabilities.KubeVersion ` +
-					`(e.g. "1.30.0"). Defaults to nelm's offline default, "1.20.0" (helm_template's ` +
-					`too). Cannot be set together with validate = true, which uses the cluster's version.`,
+					`(e.g. "1.30.0"), completed to a full version with a "v" prefix ("1.30" becomes ` +
+					`"v1.30.0"). Defaults to "1.20.0" (helm_template's default; nelm v2's own is ` +
+					`"1.36.0"). Cannot be set together with validate = true, which ` +
+					`uses the cluster's version.`,
 			},
 			"api_versions": schema.ListAttribute{
 				ElementType: types.StringType,
@@ -125,8 +127,9 @@ func templateDataSourceSchema(ctx context.Context) schema.Schema {
 			},
 			"manifest": schema.StringAttribute{
 				Computed: true,
-				Description: "The selected objects in nelm's order (\"crds/\" objects, hooks, then the " +
-					"rest, each group sorted by kind and name, not in Helm's install order), each as " +
+				Description: "The selected objects in nelm's order (CustomResourceDefinitions first, then " +
+					"every other object, hooks among them, each group sorted by kind and name, not in " +
+					"Helm's install order), each as " +
 					"`nelm chart render` prints it: \"---\", a \"# Source: <chart>/<template path>\" " +
 					"line, then the object's YAML (with the release namespace restored, see namespace).",
 			},

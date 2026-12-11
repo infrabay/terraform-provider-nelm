@@ -1,13 +1,15 @@
 package planconv
 
 import (
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
-	"github.com/werf/nelm/pkg/resource"
+	"github.com/werf/nelm/v2/pkg/resource"
 )
 
 // TestNormalize_SecretRedactedDespiteSensitiveFalse is the regression test for
@@ -116,16 +118,14 @@ func TestNormalize_MalformedSensitiveAnnotationsDoNotPanic(t *testing.T) {
 	}
 }
 
-// TestNormalize_RedactionIgnoresNelmFeatureGates is the planconv half of the
-// feature-gate pinning fix: nelm's GetSensitiveInfo switches
-// werf.io/sensitive: "true" and the default Secret answer from HideAll to
-// data.*/stringData.* when NELM_FEAT_PREVIEW_V2 or NELM_FEAT_FIELD_SENSITIVE
-// is "true". Passed straight through, that exposed an annotated CR's spec in
-// cleartext and redacted Secret data twice (a placeholder of a placeholder),
-// so the stored resources map depended on the machine running the plan.
-// nelmclient.Init pins the gates; this checks sensitivePathsFor does not need
-// it, in a test binary where nelm still reads the environment.
-func TestNormalize_RedactionIgnoresNelmFeatureGates(t *testing.T) {
+// TestNormalize_RedactionKeepsNelmV1Answers pins the redaction to nelm v1's
+// default answers, which nelm v2 changed: nelm v2's GetSensitiveInfo answers
+// werf.io/sensitive: "true" and the default Secret with data.*/stringData.*
+// (nelm v1 did so only under its NELM_FEAT_PREVIEW_V2 and
+// NELM_FEAT_FIELD_SENSITIVE feature gates, and answered HideAll). Passed
+// straight through, that exposes an annotated CR's spec in cleartext and
+// redacts Secret data twice (a placeholder of a placeholder).
+func TestNormalize_RedactionKeepsNelmV1Answers(t *testing.T) {
 	const (
 		secretData = "c3VwZXItc2VjcmV0" // base64("super-secret"), 16 bytes
 		crPassword = "grafana-db-pass-XYZ"
@@ -192,41 +192,169 @@ func TestNormalize_RedactionIgnoresNelmFeatureGates(t *testing.T) {
 		return out
 	}
 
-	t.Setenv("NELM_FEAT_PREVIEW_V2", "")
-	t.Setenv("NELM_FEAT_FIELD_SENSITIVE", "")
+	// Precondition: nelm's own answers are the field-level ones this test
+	// guards against, or it proves nothing.
+	crInfo := resource.GetSensitiveInfo(schema.GroupKind{Group: "grafana.integreatly.org", Kind: "GrafanaDatasource"},
+		map[string]string{"werf.io/sensitive": "true"})
+	if !slices.Equal(crInfo.SensitivePaths, []string{"data.*", "stringData.*"}) {
+		t.Fatalf("precondition: nelm answers werf.io/sensitive=true with %q, want data.*/stringData.*; has nelm changed its answers again?", crInfo.SensitivePaths)
+	}
 
-	want := normalizeAll(t)
+	got := normalizeAll(t)
 
-	for name, got := range want {
+	for name, out := range got {
 		for _, secret := range []string{secretData, crPassword, token} {
-			if strings.Contains(got, secret) {
-				t.Fatalf("%s: %q leaked with no feature gate set: %s", name, secret, got)
+			if strings.Contains(out, secret) {
+				t.Errorf("%s: %q leaked: %s", name, secret, out)
 			}
 		}
 	}
 
-	if !strings.Contains(want["plain Secret"], "hidden 16 sensitive bytes") {
-		t.Fatalf("plain Secret: want a single-redaction placeholder of the 16-byte value, got: %s", want["plain Secret"])
+	if !strings.Contains(got["plain Secret"], "hidden 16 sensitive bytes") {
+		t.Errorf("plain Secret: want a single-redaction placeholder of the 16-byte value, got: %s", got["plain Secret"])
 	}
 
-	for _, env := range []string{"NELM_FEAT_PREVIEW_V2", "NELM_FEAT_FIELD_SENSITIVE"} {
-		t.Run(env, func(t *testing.T) {
-			t.Setenv(env, "true")
+	if strings.Contains(got["werf.io/sensitive CR"], "secureJsonData") {
+		t.Errorf("werf.io/sensitive CR: want the whole-object HideAll skeleton, got: %s", got["werf.io/sensitive CR"])
+	}
 
-			// Precondition: nothing in this test binary pins nelm's gates, so
-			// nelm itself must now give its v2 answer — otherwise the
-			// comparison below would prove nothing.
-			if info := resource.GetSensitiveInfo(schema.GroupKind{Kind: "Secret"}, nil); info.FullySensitive() {
-				t.Fatalf("precondition: %s=true did not change nelm's default Secret answer; are feature gates pinned in this test binary?", env)
+	if !strings.Contains(got["ConfigMap with sensitive-paths"], "visible") {
+		t.Errorf("ConfigMap with sensitive-paths: want the fields outside werf.io/sensitive-paths visible, got: %s", got["ConfigMap with sensitive-paths"])
+	}
+}
+
+// TestNormalize_LegacySensitiveSpellingsStillRedact pins nelm v1's recognition
+// of the sensitivity annotations. nelm v1's key patterns left the dot
+// unescaped, so werf-io/sensitive and werf-io/sensitive-paths redacted like
+// the werf.io spellings; nelm v2 ignores them. Without the provider's fold an
+// object redacted before the upgrade is printed in plan output and stored in
+// state after it.
+func TestNormalize_LegacySensitiveSpellingsStillRedact(t *testing.T) {
+	const (
+		crPassword = "grafana-db-pass-XYZ"
+		token      = "legacy-path-token"
+		other      = "second-path-value"
+	)
+
+	// Precondition: nelm v2 itself ignores the dashed spellings, or this test
+	// proves nothing.
+	if info := resource.GetSensitiveInfo(schema.GroupKind{Kind: "ConfigMap"},
+		map[string]string{"werf-io/sensitive": "true", "werf-io/sensitive-paths": "data.token"}); info.IsSensitive {
+		t.Fatalf("precondition: nelm now recognises werf-io/sensitive itself (%+v); the fold may be redundant", info)
+	}
+
+	cr := func(annos map[string]interface{}) *unstructured.Unstructured {
+		return &unstructured.Unstructured{Object: map[string]interface{}{
+			"apiVersion": "grafana.integreatly.org/v1beta1",
+			"kind":       "GrafanaDatasource",
+			"metadata":   map[string]interface{}{"name": "pg", "annotations": annos},
+			"spec": map[string]interface{}{
+				"datasource": map[string]interface{}{
+					"secureJsonData": map[string]interface{}{"password": crPassword},
+				},
+			},
+		}}
+	}
+
+	configMap := func(annos map[string]interface{}) *unstructured.Unstructured {
+		return &unstructured.Unstructured{Object: map[string]interface{}{
+			"apiVersion": "v1",
+			"kind":       "ConfigMap",
+			"metadata":   map[string]interface{}{"name": "cfg", "annotations": annos},
+			"data":       map[string]interface{}{"token": token, "other": other, "plain": "visible"},
+		}}
+	}
+
+	normalize := func(t *testing.T, obj *unstructured.Unstructured) string {
+		t.Helper()
+
+		got, err := NormalizeUnstructured(obj, nil)
+		if err != nil {
+			t.Fatalf("NormalizeUnstructured: %v", err)
+		}
+
+		return got
+	}
+
+	t.Run("whole object", func(t *testing.T) {
+		for _, key := range []string{"werf-io/sensitive", "werfXio/sensitive"} {
+			got := normalize(t, cr(map[string]interface{}{key: "true"}))
+			if strings.Contains(got, crPassword) || strings.Contains(got, "secureJsonData") {
+				t.Errorf("%s: want the whole-object HideAll skeleton, got: %s", key, got)
 			}
+		}
+	})
 
-			got := normalizeAll(t)
+	t.Run("whole object, opt-out on the other spelling fails closed", func(t *testing.T) {
+		got := normalize(t, cr(map[string]interface{}{"werf.io/sensitive": "false", "werf-io/sensitive": "true"}))
+		if strings.Contains(got, crPassword) {
+			t.Errorf("one spelling's opt-out unredacted the object: %s", got)
+		}
+	})
 
-			for name := range objs {
-				if got[name] != want[name] {
-					t.Errorf("%s: output depends on %s:\n got: %s\nwant: %s", name, env, got[name], want[name])
-				}
-			}
-		})
+	t.Run("whole object, false stays visible", func(t *testing.T) {
+		got := normalize(t, cr(map[string]interface{}{"werf-io/sensitive": "false"}))
+		if !strings.Contains(got, crPassword) {
+			t.Errorf("werf-io/sensitive: \"false\" redacted the object: %s", got)
+		}
+	})
+
+	t.Run("sensitive paths", func(t *testing.T) {
+		got := normalize(t, configMap(map[string]interface{}{"werf-io/sensitive-paths": "data.token"}))
+		if strings.Contains(got, token) {
+			t.Errorf("werf-io/sensitive-paths field leaked: %s", got)
+		}
+		if !strings.Contains(got, "visible") || !strings.Contains(got, other) {
+			t.Errorf("want the fields outside werf-io/sensitive-paths visible, got: %s", got)
+		}
+	})
+
+	t.Run("sensitive paths on both spellings are unioned", func(t *testing.T) {
+		got := normalize(t, configMap(map[string]interface{}{
+			"werf.io/sensitive-paths": "data.token",
+			"werf-io/sensitive-paths": "data.other",
+		}))
+		if strings.Contains(got, token) || strings.Contains(got, other) {
+			t.Errorf("a path from one of the two spellings leaked: %s", got)
+		}
+		if !strings.Contains(got, "visible") {
+			t.Errorf("want data.plain visible, got: %s", got)
+		}
+	})
+
+	t.Run("malformed legacy value errors like nelm v1", func(t *testing.T) {
+		if _, err := NormalizeUnstructured(cr(map[string]interface{}{"werf-io/sensitive": "definitely"}), nil); err == nil {
+			t.Errorf("want an error for a non-boolean werf-io/sensitive value, got nil")
+		}
+	})
+}
+
+// TestLegacySensitiveAnnotations_Fold checks the key fold itself: canonical
+// keys pass through untouched, other spellings are replaced, and escaped
+// commas in a path survive the union.
+func TestLegacySensitiveAnnotations_Fold(t *testing.T) {
+	canonical := map[string]string{"werf.io/sensitive": "true", "werf.io/sensitive-paths": `data.a\,b`, "x": "y"}
+	if got := legacySensitiveAnnotations(canonical); !reflect.DeepEqual(got, canonical) {
+		t.Errorf("canonical keys: got %v, want them unchanged", got)
+	}
+
+	got := legacySensitiveAnnotations(map[string]string{
+		"werf-io/sensitive":       "false",
+		"werf.io/sensitive-paths": `data.a\,b, data.c`,
+		"werf_io/sensitive-paths": "data.c,data.d",
+		"x":                       "y",
+	})
+	want := map[string]string{
+		"werf.io/sensitive":       "false",
+		"werf.io/sensitive-paths": `data.a\,b,data.c,data.d`,
+		"x":                       "y",
+	}
+
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+
+	if paths := resource.ParseSensitivePaths(got["werf.io/sensitive-paths"]); !slices.Equal(paths, []string{"data.a,b", "data.c", "data.d"}) {
+		t.Errorf("paths after the fold = %q", paths)
 	}
 }

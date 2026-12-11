@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -100,8 +101,63 @@ func TestFailedDeleteCandidate(t *testing.T) {
 		obj := hookFailedJob()
 		obj.SetAnnotations(tt.annotations)
 
-		if got := failedDeleteCandidate(obj, "default"); got != tt.want {
+		if got := isFailedDeleteCandidate(obj); got != tt.want {
 			t.Errorf("%s: failedDeleteCandidate = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+
+	// Nelm never tracks a CustomResourceDefinition's readiness, so its
+	// failure cleanup never looks a check up for one.
+	crd := hookFailedJob()
+	crd.SetAPIVersion("apiextensions.k8s.io/v1")
+	crd.SetKind("CustomResourceDefinition")
+	crd.SetName("widgets.example.com")
+
+	if isFailedDeleteCandidate(crd) {
+		t.Errorf("hook-failed CustomResourceDefinition: failedDeleteCandidate = true, want false")
+	}
+}
+
+// isFailedDeleteCandidate reports whether failedDeleteCandidates names obj
+// when the chart renders obj and others into the release namespace
+// "default".
+func isFailedDeleteCandidate(obj *unstructured.Unstructured, others ...*unstructured.Unstructured) bool {
+	names := failedDeleteCandidates(append([]*unstructured.Unstructured{obj}, others...), "default")
+
+	return slices.Contains(names, obj.GetKind()+"/"+obj.GetName())
+}
+
+// TestFailedDeleteCandidate_ResolvesDependenciesAgainstTheChart: Nelm
+// resolves a dependency with external=auto against the release's other
+// objects. One the chart renders is internal and needs no version; without
+// a match it is external, a version is required, and Nelm refuses the
+// object. Checked alone, the object with an internal dependency would look
+// refused and would not be reported, while the deploy accepts it and
+// werf/nelm#848 can crash it.
+func TestFailedDeleteCandidate_ResolvesDependenciesAgainstTheChart(t *testing.T) {
+	web := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "apps/v1",
+		"kind":       "Deployment",
+		"metadata":   map[string]any{"name": "web"},
+	}}
+
+	for _, tt := range []struct {
+		name, key, value string
+	}{
+		{"deploy dependency", "werf.io/deploy-dependency-web", "state=ready,kind=Deployment,name=web,external=auto"},
+		{"delete dependency", "werf.io/delete-dependency-web", "state=absent,kind=Deployment,name=web,external=auto"},
+	} {
+		job := hookFailedJob()
+		annotations := job.GetAnnotations()
+		annotations[tt.key] = tt.value
+		job.SetAnnotations(annotations)
+
+		if !isFailedDeleteCandidate(job, web) {
+			t.Errorf("%s on an object the chart renders: failedDeleteCandidate = false, want true", tt.name)
+		}
+
+		if isFailedDeleteCandidate(job) {
+			t.Errorf("%s without a version on an object the chart does not render: failedDeleteCandidate = true, want false (Nelm refuses it)", tt.name)
 		}
 	}
 }
@@ -115,7 +171,7 @@ func TestFailedDeleteCandidate_LeavesObjectAlone(t *testing.T) {
 	obj.SetNamespace("default")
 	want := obj.DeepCopy()
 
-	failedDeleteCandidate(obj, "default")
+	failedDeleteCandidates([]*unstructured.Unstructured{obj}, "default")
 
 	if !equality.Semantic.DeepEqual(obj, want) {
 		t.Errorf("failedDeleteCandidate modified the object: %v, want %v", obj.Object, want.Object)

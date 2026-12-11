@@ -349,7 +349,8 @@ limitations and its differences from `helm_template` are in
   `helm.sh/resource-policy: keep` to them, and apply again. A scratch
   Namespace that only hook Jobs use is then no longer deleted: delete it by
   hand or from a later hook Job, or run the Jobs in the release namespace.
-  Not fixed upstream yet: Nelm 1.32.0 and 2.4.0 both panic.
+  Nelm 2.4.0, which the provider is built on, panics; werf/nelm#858 is
+  open, with no fix proposed yet.
 
 - **Dependencies that are not vendored are downloaded by Nelm's chart
   loader.** For a local chart directory with a `Chart.lock` or
@@ -363,14 +364,16 @@ limitations and its differences from `helm_template` are in
   `~/.werf/local_cache` (so on a CI runner without a warm cache, at every
   run): it updates the index of
   every repository in the Helm configuration of the user running Terraform
-  (`repositories.yaml`, or `HELM_REPOSITORY_CONFIG`), downloads over the
-  network (`oci://` dependencies with the provider's `registries`
-  credentials, or Docker's `~/.docker/config.json` without them), caches
-  the result under `~/.werf` (reused, without checking the repositories
-  again, until the lock file changes) and in Helm's repository cache,
-  writes Helm's progress messages to the provider's standard output (which
-  Terraform logs), and does not stop at the operation's timeout (the
-  operation fails then, but the build goes on in the background).
+  (`repositories.yaml` under `$XDG_CONFIG_HOME/helm`, by default
+  `~/.config/helm` on Linux and `~/Library/Preferences/helm` on macOS;
+  `HELM_REPOSITORY_CONFIG` and the other `HELM_*` path variables are not
+  read), downloads over the network (`oci://` dependencies with the
+  provider's `registries` credentials, or Docker's `~/.docker/config.json`
+  without them), caches the result under `~/.werf` (reused, without
+  checking the repositories again, until the lock file changes) and in
+  Helm's caches under `$XDG_CACHE_HOME/helm`, and does not stop at the
+  operation's timeout (the operation fails then, but the build goes on in
+  the background).
   `helm_release` and `helm_template` fail instead (`Missing chart
   dependencies`) unless `dependency_update = true`. Run
   `helm dependency build` and commit the archives, or use a packaged chart
@@ -391,7 +394,67 @@ limitations and its differences from `helm_template` are in
   file among them fails every `nelm_release` plan and apply and every
   `nelm_template` read with a registry client error. Fix the file:
   pointing `DOCKER_CONFIG` elsewhere avoids `~/.docker/config.json` only
-  when the provider's `registries` is set. Upstream in Nelm.
+  when the provider's `registries` is set. A `config.json` in Terraform's
+  working directory is not read: the provider passes Nelm `~/.docker` as
+  its Docker configuration directory, where Nelm v2 would otherwise read
+  `./config.json` first. Upstream in Nelm.
+
+- **Helm's `HELM_*` path variables are not read.** Nelm v2's Helm finds its
+  repositories file and caches through the XDG base directories only
+  (`XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_DATA_HOME`; on macOS by default
+  `~/Library/Preferences/helm`, `~/Library/Caches/helm` and
+  `~/Library/helm`), so `HELM_CACHE_HOME`, `HELM_CONFIG_HOME`,
+  `HELM_DATA_HOME`, `HELM_REPOSITORY_CACHE` and `HELM_REPOSITORY_CONFIG` in
+  Terraform's environment change nothing (Nelm v1 read them; Nelm v2
+  dropped them). It matters wherever Nelm reads a `helm repo add`
+  configuration: a `chart = "<repo>/<chart>"` reference without
+  `repository`, which is looked up in `repositories.yaml` and its index
+  cache and stops resolving when those were found through one of these
+  variables, and a chart
+  directory whose locked dependencies Nelm downloads (above). Either give
+  the chart's `repository` URL (and its credentials) explicitly, or move to
+  the XDG layout, which adds a `helm` directory below each base: the
+  repositories file at `$XDG_CONFIG_HOME/helm/repositories.yaml` and the
+  index cache under `$XDG_CACHE_HOME/helm/repository/` (where
+  `HELM_REPOSITORY_CACHE` pointed), with `XDG_CONFIG_HOME` /
+  `XDG_CACHE_HOME` set for Terraform if they are not the defaults.
+
+- **Charts render with Helm 4.2.** `.Capabilities.HelmVersion` reports
+  Helm 4, and template functions, value merging and chart loading follow
+  Helm 4, so a chart can render differently than it did with the provider
+  on Nelm v1 or with `helm_release`'s Helm 3. Nelm v2 also removes
+  explicit `null` values from rendered manifests, so a field a chart sets to `null` on
+  purpose (to clear a default of the API server or a CRD) is now absent
+  instead. A `values.schema.json` without `$schema` is checked as JSON
+  Schema 2020-12 (add `"$schema": "http://json-schema.org/draft-07/schema#"`
+  to keep draft-07); values a draft-07 schema accepted can fail the plan.
+  A chart's `export-values` / `import-values` also apply to `values` and
+  `set` (see [Values precedence](#values-precedence)). Compare the
+  `nelm_template` output of every chart before and after upgrading the
+  provider; the provider offers no way to keep Helm 3's behavior.
+
+- **TypeScript sources in a chart are rendered.** A chart or dependency
+  with `ts/src/index.ts` or `ts/src/index.js` gets the objects its
+  TypeScript renders installed alongside its templates' (with the provider
+  on Nelm v1, `ts/` was ignored). Every plan, apply and `nelm_template`
+  read of such a chart needs Node.js 26 or newer on the `PATH` of the
+  machine running Terraform. When a chart directory (or a dependency
+  unpacked under its `charts/`) has no built `ts/dist/bundle.js`, Nelm
+  builds the bundle on every machine, during `terraform plan` as well as
+  apply, and first installs the TypeScript dependencies unless
+  `node_modules` is already there: with the package manager of the closest
+  lock file at or above `ts/` (npm, pnpm, yarn or bun, which must be on
+  `PATH` too; `npm ci` or a frozen-lockfile install, always with
+  `--ignore-scripts`), which downloads packages from the package registry
+  configured on that machine and writes `node_modules` next to the lock
+  file, inside the chart's directory or the workspace above it. Without a
+  lock file and without installed dependencies the render fails. Nelm then
+  runs the bundle, the chart's own JavaScript and its dependencies, under
+  Node.js's permission model: it may read only its input file and write
+  only its output file, with an empty environment. Charts built for Deno
+  fail to render. Nelm v2 has no option to skip `ts/`; remove the
+  directory from charts that do not use it, and vet the dependencies of
+  charts that do as you would any code Terraform runs. Upstream in Nelm.
 
 - **Charts with werf secret values are out of scope.** A chart that carries
   `secret-values.yaml` or a `secret/` directory makes Nelm ask for a werf
@@ -401,6 +464,19 @@ limitations and its differences from `helm_template` are in
   of the chart fails (`required encryption key not found`); with one, the
   outcome depends on the environment of the machine that runs Terraform.
   The provider has no attribute for a secret key.
+
+- **Charts published by werf v3 or Nelm v2 are refused.** A chart with a
+  `.werf-data` directory (in the chart itself, in a dependency vendored
+  under `charts/`, or in a `file://` dependency) fails every plan, apply
+  and `nelm_template` read with `charts published by werf v3 or Nelm v2
+  (with a .werf-data directory) are not supported`, naming the chart or
+  dependency. Nelm v2 installs such a chart with the values, `--set`
+  values, secret values and patches recorded in `.werf-data` when it was
+  published, which neither the configuration nor the plan shows. Any file
+  there counts, and `.helmignore` cannot exclude it (Nelm v2 reads it
+  anyway). Install the chart from its source, or pass the recorded
+  `.werf-data/values.yaml` as `values` to a copy of the chart without
+  `.werf-data`; rename an unrelated directory of that name.
 
 ## Release lifecycle
 
@@ -429,15 +505,6 @@ limitations and its differences from `helm_template` are in
   does not check the lock (like `helm uninstall`). See
   [Pending releases](https://github.com/infrabay/terraform-provider-nelm/blob/main/docs/resources/release.md#pending-releases-helms-release-lock)
   for manual recovery.
-
-- **Objects dropped from the chart can stay behind after a failed or
-  pending revision.** Nelm deletes what the new chart no longer renders by
-  comparing it with the last revision only. If that revision is `failed`
-  or `pending-*` (an apply failed before its deletions ran, or was
-  interrupted), an object only the last `deployed` revision had is never
-  deleted, neither by the next apply nor by a destroy
-  ([werf/nelm#792](https://github.com/werf/nelm/pull/792)). Delete it by
-  hand. Fixed in Nelm 2.4.0; not backported to Nelm 1.x.
 
 - **A replacement's plan does not show the new release's objects.** The
   create half of a taint, `-replace` or `release_storage_driver` change —
@@ -523,19 +590,6 @@ limitations and its differences from `helm_template` are in
 
 ## Release history
 
-- **A deploy can fail at the very end if the history holds more than one
-  `deployed` revision.** Such a history is left over from Helm rollbacks,
-  parallel runs or older tooling. When `release_history_limit` prunes the
-  older `deployed` revision while Nelm creates the new one (at most 10
-  revisions are kept when it is not set), the apply fails
-  with `update release ... release: not found` after every object was
-  applied, and `auto_rollback` can then roll back a good deploy
-  ([werf/nelm#841](https://github.com/werf/nelm/pull/841)). Check with
-  `helm history`; a `release_history_limit` above the number of stored
-  revisions avoids the pruning, and once one apply has succeeded with it
-  (superseding the older `deployed` revisions) the limit can go back. Fixed
-  in Nelm 2.4.0; not backported to Nelm 1.x.
-
 - **Nelm writes no revision description and rewrites timestamps.**
   Revisions Nelm writes have an empty DESCRIPTION in `helm history`, where
   Helm writes `Install complete`, `Upgrade complete`, `Rollback to N` or the
@@ -572,17 +626,26 @@ Details and workarounds for all of these are in the resource docs'
 and
 [`auto_rollback` vs `helm_release`'s `atomic`](https://github.com/infrabay/terraform-provider-nelm/blob/main/docs/resources/release.md#auto_rollback-vs-helm_releases-atomic).
 
-- **`auto_rollback` does not roll back when `timeouts` expires.** It only
-  acts on failures nelm detects inside the `timeouts.create`/`update`
-  budget. Pending/unschedulable pods, init containers waiting on a
-  dependency, slow-but-progressing rollouts and long Jobs end only when the
-  budget runs out; nelm then aborts the operation and its rollback runs on
-  the expired context, so nothing is rolled back (the release stays
-  `failed`/`pending-upgrade` with the new revision live). An early-detected
-  failure's rollback also only gets the rest of the same budget. Helm's
-  `atomic` rolls back after a timeout with a fresh timeout. Planned: after a
-  timed-out install with `auto_rollback = true`, roll back to the last
-  deployed revision from the provider under its own bounded context.
+- **An apply or destroy can take up to twice `timeouts` plus 10
+  seconds.** The forward work shares one budget: downloading the chart and
+  building its dependencies, planning, and applying the release's objects
+  together get `timeouts.create`/`update` (what is left of it after the
+  provider's own checks). When the deploy fails, or that budget expires
+  once Nelm has started applying the release's objects, Nelm runs its
+  failure handling (marking the revision `failed`, failure hooks and
+  deletions, and with `auto_rollback = true` the rollback to the last
+  `deployed` revision) on a budget of its own, equal to what was left of
+  the operation's timeout when the install started, and waits for it at
+  most that long plus 10 seconds more. This does not depend on
+  `auto_rollback`. So a release with `timeouts { update = "10m" }` whose
+  rollout never becomes ready is marked failed (and rolled back with
+  `auto_rollback = true`), and the apply returns after at most about 20
+  minutes and 10 seconds; an interrupted apply (Ctrl-C) is handled the
+  same way. A timeout that fires before Nelm starts applying (while the
+  chart is fetched or the deploy planned) ends the operation at once. An
+  uninstall (destroy) and its failure handling are bounded the same way by
+  `timeouts.delete`. Size `timeouts` and any CI job limit for twice the
+  expected rollout.
 
 - **`auto_rollback` does not uninstall a failed first install.** With no
   prior deployed revision the failed release and its resources stay in the
@@ -595,16 +658,37 @@ and
   nelm awaits non-hook Jobs (no failure allowed) and custom resources with
   a kubedog status rule (`ExternalSecret`, cert-manager `Certificate`, Argo
   CD `Application`, Flux, Prometheus Operator `Prometheus`/`Alertmanager`,
-  Kyverno, …), plus any resource whose `status.phase`/`state`/`status`/
-  `health` holds a recognized pending or failed word; Helm treats all of
-  those as ready at once. `ExternalSecret` `Ready=False` and a `Degraded`
-  Argo `Application` fail the apply immediately, and the generic tracker
-  fails a resource after 4 minutes without activity regardless of
-  `timeouts`. Conversely, a custom resource that only reports a `Ready`
-  condition is treated as ready at once. Per-resource `werf.io/*`
+  Kyverno, …), any other custom resource with a condition Nelm's generic
+  tracker recognizes (`Ready`, `Succeeded`, `Complete`, `Available`,
+  `Running`, `Healthy` and more, each capitalized, in lower case or in
+  upper case; until it is `True`), plus
+  any resource whose `status.phase`/`state`/`status`/`health` holds a
+  recognized pending or failed word; Helm treats all of those as ready at
+  once. `ExternalSecret` `Ready=False` and a `Degraded` Argo `Application`
+  fail the apply immediately, and the generic tracker fails a resource
+  after 4 minutes without activity regardless of `timeouts`. With the
+  provider on Nelm v1 only lowercase condition types (`ready`, …) were
+  recognized, so a resource with a `Ready` condition counted as ready at
+  once; Nelm v2 has no option to restore that. A resource with no
+  recognized condition or status field still counts as ready at once, also
+  when its controller has not set one yet. Per-resource `werf.io/*`
   annotations (`track-termination-mode: NonBlocking`, `fail-mode`,
   `no-activity-timeout`, `failures-allowed-per-replica`) tune it; there is
-  no per-release override besides `wait = false` yet.
+  no per-release override besides `wait = false` yet. `NonBlocking` does
+  not stop the wait for a resource another object of the release names in
+  a `werf.io/deploy-dependency-*` annotation with `state=ready`: change
+  that annotation to `state=present` or remove it.
+
+- **Deploy dependencies on objects outside the release are awaited.** A
+  `werf.io/deploy-dependency-*` or `werf.io/delete-dependency-*` annotation
+  that names a `kind`, `version` and `name` matching no object of the
+  release makes Nelm wait for that object in the cluster (`state=present`
+  for it to exist, `state=ready` for it to be ready too), until `timeouts`
+  expires; with the provider on Nelm v1 such an annotation was ignored. Add
+  `external=false` to the annotation to keep ignoring it. The old
+  `<name>.external-dependency.werf.io/*` annotations are ignored with a
+  warning, and `<name>.dependency.werf.io` silently: replace them with
+  `werf.io/deploy-dependency-<name>`.
 
 - **`wait = false` is not exactly `helm_release`'s `wait = false`.** It maps
   to nelm's `NoFinalTracking`, which only drops tracking that no later
@@ -633,16 +717,9 @@ and
   still track it; it does not check the revision a rollback restores, nor
   warn when the diff is computed at apply (`diff_mode = "none"`, unknown
   values, an unreachable cluster). Set `wait = true`
-  or drop the failed delete policy. Fixed upstream, expected in Nelm 2.5.0;
-  not backported to Nelm 1.x.
-
-- **`auto_rollback` does not roll back after a rejected apply.** When the
-  API server refuses an object during the deploy (an admission webhook or
-  policy such as Kyverno, a ResourceQuota, an API timeout), the rollback
-  fails too: Nelm's client cached the failed write and returns that error
-  instead of reading the object, so the release stays `failed` on the new
-  revision ([werf/nelm#845](https://github.com/werf/nelm/pull/845)). Fixed
-  in Nelm 2.4.0; not backported to Nelm 1.x.
+  or drop the failed delete policy. Nelm v2.4.0, which the provider is
+  built on, and earlier have the bug; it is fixed upstream, expected in
+  Nelm 2.5.0.
 
 - **`OnDelete` StatefulSets block the apply until their pods are deleted
   by hand.** Helm skips readiness checks for `updateStrategy: OnDelete`;
@@ -688,7 +765,7 @@ and
   stay live, and no diff shows them.
 
 - **An object whose manifest sets nothing but its name and namespace breaks
-  nelm's Helm 3 hand-over.** nelm (through at least v1.32.0) rebuilds `helm`'s
+  nelm's Helm 3 hand-over.** nelm (through at least v2.4.0) rebuilds `helm`'s
   ownership from a server-side dry-run apply of the previous manifest, and an
   apply of identity fields owns nothing, so the dry-run returns no `helm`
   Apply entry and nelm fails the whole plan or install with `find apply
@@ -703,8 +780,9 @@ and
   '{"metadata":{"managedFields":[{}]}}'`. An object with nothing to own has
   nothing to prune, so nothing is lost. Tracked upstream in
   [werf/nelm#831](https://github.com/werf/nelm/issues/831), fixed on nelm's
-  main branch (2.x, after v2.4.0) by
-  [werf/nelm#837](https://github.com/werf/nelm/pull/837), not in nelm 1.x.
+  main branch after v2.4.0 by
+  [werf/nelm#837](https://github.com/werf/nelm/pull/837), expected in
+  v2.5.0.
 
 ## Values precedence
 
@@ -719,6 +797,16 @@ and
   a name conflict (it drops the `set` entry), in `nelm_release` and
   `nelm_template` alike. Avoid same-name-different-type entries in a single
   list.
+
+- **A chart's `export-values` / `import-values` override `values` and
+  `set`.** Nelm v2 applies a chart's `export-values` and `import-values`
+  to the values given through `values` and `set`/`set_sensitive` too, not
+  only to the chart's own `values.yaml`. A subchart key set directly loses
+  to a parent value exported to it from the same or a later source:
+  `set = [{ name = "backend.config.greeting", value = "x" }]` loses to an
+  exported `backendConfig.greeting` set to `y` in `set`. Set the parent key
+  instead. The provider on Nelm v1, and `helm_release`, applied the
+  directly set key.
 
 - **Diagnostics scrub `set_sensitive` values as Nelm parses them, not every
   fragment.** Errors and warnings are scrubbed of each value as written, the
@@ -738,8 +826,11 @@ and
   so a black-holed endpoint cannot wedge the whole process. Upstream in nelm.
 
 - **A timed-out operation's nelm worker is not joined before cleanup.** nelm
-  runs an action in a goroutine and returns when its timeout fires without
-  joining the worker; the provider then removes the per-operation temp dir. A
+  runs an action in a goroutine and, when its timeout fires, returns
+  without joining the worker (after waiting at most the timeout plus 10
+  seconds for its failure handling, see
+  [Readiness tracking](#readiness-tracking-and-helm_release-parity)); the
+  provider then removes the per-operation temp dir. A
   genuinely stuck worker could briefly outlive cleanup (the provider's log
   capture buffer is mutex-guarded, so this is not a data race on our side).
   Set generous `timeouts` for very large releases. Upstream in nelm. The
@@ -758,16 +849,16 @@ and
   provider process removes its `tf-nelm-*` temp root when Terraform shuts
   it down normally, and ordinary error paths clean per-operation
   directories in the same call frame, but a SIGKILL or crash mid-operation
-  can leave values/plan-artifact files (0600, inside the 0700 root) until
-  the OS temp cleaner runs.
+  can leave values files, downloaded charts and render output (0600, inside
+  the 0700 root) until the OS temp cleaner runs.
 
 - **A nelm global (`loader.NoChartLockWarning`) is written by `ReleaseGet`
-  and `ReleaseList` without synchronization**, so highly-parallel `Read` +
-  chart-loading is a data race (Go's race detector reports it). It has no
-  visible effect in this provider: the provider clears the same variable at
-  startup, before any chart load, so nelm's `Cannot automatically download
-  chart dependencies without Chart.lock or requirements.lock.` line (which
-  only ever fired for local chart directories) is never printed, and a
+  without synchronization**, so highly-parallel `Read` + chart-loading is a
+  data race (Go's race detector reports it). It has no visible effect in
+  this provider: the provider clears the same variable at startup, before
+  any chart load, so nelm's `Cannot automatically download chart
+  dependencies without Chart.lock or requirements.lock.` warning (which
+  only ever fired for local chart directories) is never logged, and a
   dependency that is actually missing from `charts/` still fails the
   operation with nelm's `found in Chart.yaml, but missing in charts/
   directory` error. Upstream in nelm.
@@ -833,11 +924,42 @@ and the migration guide's
   where it is applied.
 
 - **An offline render assumes Kubernetes 1.20 unless `kube_version` is
-  set.** Nelm's offline default is `1.20.0`, the same as `helm_template`'s:
-  a chart whose `kubeVersion` constraint requires a newer cluster fails to
-  render, and a chart that picks API versions by Kubernetes version renders
-  the old ones. Set `kube_version` (and `api_versions` for the CRDs the
-  chart checks for) to match the target cluster.
+  set**, as `helm_template` does and as the provider did on Nelm v1 (Nelm
+  v2's own default, `1.36.0`, is not used). A chart whose `kubeVersion`
+  constraint excludes 1.20 fails to render, and a chart that picks API
+  versions by Kubernetes version renders the oldest ones. Set
+  `kube_version` (and `api_versions` for the CRDs the chart checks for) to
+  match the target cluster.
+
+- **A `kube_version` with a suffix meets `kubeVersion` constraints
+  differently than with Nelm v1.** Offline, Nelm v2 checks
+  `1.30.0-rc.1` or `1.30.4-gke.100` against the chart's constraint as
+  `1.30.0` or `1.30.4`, and `{{ .Capabilities.KubeVersion }}` prints it so
+  (`.Capabilities.KubeVersion.Version` keeps the suffix). A constraint
+  such as `>=1.25.0`, which Nelm v1 never let such a version meet, now
+  accepts it; one with a prerelease bound, such as
+  `>=1.30.0-rc.0 <1.30.0`, can now refuse it. The provider cannot keep
+  Nelm v1's check. Use a `kube_version` without a suffix to compare
+  renders across the upgrade. With `validate = true` the cluster's version
+  is checked whole, as before.
+
+- **The offline `.Capabilities.APIVersions` changed with Nelm v2.** Nelm's
+  built-in set follows client-go 0.35.3 (was 0.29.3):
+  `networking.k8s.io/v1alpha1` and `resource.k8s.io/v1alpha2` are gone, and
+  `resource.k8s.io/v1`, `v1beta1`, `v1beta2` and `v1alpha3`,
+  `coordination.k8s.io/v1alpha2` and `storagemigration.k8s.io/v1beta1` are
+  new. Add what a chart checks for with `api_versions`.
+
+- **Objects come in Nelm's order, not the one before the upgrade to Nelm
+  v2.** `manifests`, `manifest` and the other outputs list the
+  CustomResourceDefinitions first, then every other object, hooks among
+  them, sorted by kind, API group, version, namespace and name. With the
+  provider on Nelm v1 the `crds/` objects came first, then hooks, then the
+  rest. A configuration that indexes `manifests` by position, or compares
+  `manifest` with a stored copy, sees the change once. Neither order is
+  Helm's install order.
+
+
 
 - **A provider configuration that is unknown at plan time.** An offline
   render still works; only an `oci://` chart also needs the provider's

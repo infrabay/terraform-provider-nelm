@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/werf/nelm/pkg/helm/pkg/strvals"
+	"github.com/werf/nelm/v2/pkg/helm/pkg/strvals"
 )
 
 // SetValueStrings returns the strings a set argument ("name=value") assigns

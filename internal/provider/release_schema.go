@@ -165,10 +165,12 @@ func releaseResourceSchema(ctx context.Context) schema.Schema {
 				Computed: true,
 				Default:  booldefault.StaticBool(false),
 				Description: "Automatically roll back to the previous deployed release on install " +
-					"failure (ReleaseInstallOptions.AutoRollback). Only works if a previous release " +
-					"successfully deployed. Unlike helm_release's atomic, there is no rollback when " +
-					"the timeouts create/update budget expires, and a failed first install is not " +
-					"uninstalled (see docs).",
+					"failure (ReleaseInstallOptions.AutoRollback), including when the timeouts " +
+					"create/update budget expires during the deploy. Only works if a previous release " +
+					"successfully deployed. The rollback, like the rest of Nelm's failure handling with or " +
+					"without auto_rollback, gets a budget of its own, so a failed apply can take about " +
+					"twice the timeout. Unlike helm_release's atomic, a failed first install " +
+					"is not uninstalled (see docs).",
 			},
 			"wait": schema.BoolAttribute{
 				Optional: true,

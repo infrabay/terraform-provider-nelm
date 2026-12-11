@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/werf/nelm/pkg/action"
+	"github.com/werf/nelm/v2/pkg/action"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/yaml"
 )
@@ -251,7 +251,7 @@ func TestChartRender_TimeoutBoundsTheRender(t *testing.T) {
 				t.Fatalf("err = %v, want the deadline error", err)
 			}
 
-			if want := "chart render: " + context.DeadlineExceeded.Error(); !strings.HasPrefix(err.Error(), want) {
+			if want := "chart render: operation timed out after " + tt.timeout.String(); !strings.HasPrefix(err.Error(), want) {
 				t.Errorf("err = %v, want it to start with %q", err, want)
 			}
 

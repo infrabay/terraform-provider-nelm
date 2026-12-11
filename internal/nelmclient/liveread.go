@@ -5,10 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"time"
 
-	"github.com/samber/lo"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -16,7 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 
-	"github.com/werf/nelm/pkg/kube"
+	"github.com/werf/nelm/v2/pkg/kube"
 )
 
 // defaultFactoryBuildTimeout caps a single kube-factory construction attempt (which
@@ -94,12 +92,13 @@ func (c *Client) ensureKubeFactory(ctx context.Context) (*kube.ClientFactory, er
 // construction. Called only from ensureKubeFactory's bounded worker.
 func (c *Client) buildKubeFactory(ctx context.Context) (*kube.ClientFactory, error) {
 	// Nelm's own action entry points (e.g. releasePlanInstall) call
-	// KubeConnectionOptions.ApplyDefaults(homeDir) — which fills in
-	// KubeConfigPaths with ~/.kube/config when both KubeConfigPaths and
-	// KubeConfigBase64 are empty — before ever constructing a KubeConfig;
-	// kube.NewKubeConfig itself does NOT apply that default. Mirror that
-	// step here so an unconfigured Config (no explicit kube_config_paths)
-	// resolves the same way Plan/Install/Get do.
+	// KubeConnectionOptions.ApplyDefaults(homeDir) — which splits every
+	// KubeConfigPaths entry on the OS path-list separator and fills in
+	// ~/.kube/config when both KubeConfigPaths and KubeConfigBase64 are
+	// empty — before ever constructing a KubeConfig; kube.NewKubeConfig
+	// itself does NOT apply those defaults. Mirror that step here so an
+	// unconfigured Config (no explicit kube_config_paths) resolves the same
+	// way Plan/Install/Get do.
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
 		return nil, fmt.Errorf("get home directory: %w", err)
@@ -108,13 +107,7 @@ func (c *Client) buildKubeFactory(ctx context.Context) (*kube.ClientFactory, err
 	kubeConnOpts := c.toKubeConnectionOptions()
 	kubeConnOpts.ApplyDefaults(homeDir)
 
-	var kubeConfigPaths []string
-	for _, path := range kubeConnOpts.KubeConfigPaths {
-		kubeConfigPaths = append(kubeConfigPaths, filepath.SplitList(path)...)
-	}
-	kubeConfigPaths = lo.Compact(kubeConfigPaths)
-
-	kubeConfig, err := kube.NewKubeConfig(ctx, kubeConfigPaths, kube.KubeConfigOptions{
+	kubeConfig, err := kube.NewKubeConfig(ctx, kube.KubeConfigOptions{
 		KubeConnectionOptions: kubeConnOpts,
 	})
 	if err != nil {

@@ -16,9 +16,9 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/util/retry"
 
-	"github.com/werf/nelm/pkg/common"
-	"github.com/werf/nelm/pkg/kube"
-	"github.com/werf/nelm/pkg/util"
+	"github.com/werf/nelm/v2/pkg/common"
+	"github.com/werf/nelm/v2/pkg/kube"
+	"github.com/werf/nelm/v2/pkg/util"
 )
 
 // helmProviderFieldManagerPrefix prefixes the field manager hashicorp/helm's
@@ -57,19 +57,19 @@ const helmProviderFieldManagerPrefix = "terraform-provider-helm"
 // "helm", main-resource Update) are dropped instead of renamed. nelm's own
 // fix-up dry-runs that manifest under server-side apply to rebuild its
 // "helm"/Apply entry, and an apply that owns no field leaves none, so nelm
-// (through at least v1.32.0) fails the whole plan or install with "find apply
-// managed fields entry in dry-run result". Without a "helm"/Update entry nelm
-// skips that fix-up and simply takes the object over; there is nothing to
-// prune on an object whose manifest sets no field.
+// (through at least v2.4.0, pkg/plan/resource_info.go:578) fails the whole
+// plan or install with "find apply managed fields entry in dry-run result".
+// Without a "helm"/Update entry nelm skips that fix-up and simply takes the
+// object over; there is nothing to prune on an object whose manifest sets no
+// field.
 //
 // This is a workaround for https://github.com/werf/nelm/issues/831, fixed by
-// https://github.com/werf/nelm/pull/837 on nelm's main branch (2.x) but not in
-// 1.x as of v1.32.0. Once the
-// nelm version the provider builds on treats a dry-run result without an
-// Apply entry as an empty field set, remove it (newIdentityOnlyObjects,
-// identityOnlyObjects, isIdentityOnly, dropHelmUpdateEntries and the
-// dropHelmEntries branch of handOverObject), together with its tests and the
-// known-limitations entry.
+// https://github.com/werf/nelm/pull/837 on nelm's main branch after v2.4.0
+// and expected in v2.5.0. Once the nelm version the provider builds on
+// treats a dry-run result without an Apply entry as an empty field set,
+// remove it (newIdentityOnlyObjects, identityOnlyObjects, isIdentityOnly,
+// dropHelmUpdateEntries and the dropHelmEntries branch of handOverObject),
+// together with its tests and the known-limitations entry.
 //
 // Callers run this at apply only, never while planning: it is a real write,
 // and a plan must not add one to the managedFields fix-up nelm's own plan
@@ -135,10 +135,21 @@ func handOverHelmProviderFieldManagers(ctx context.Context, mapper meta.RESTMapp
 		// Workaround for werf/nelm#831; see HandOverHelmProviderFieldManagers.
 		dropHelmEntries := identityOnly.has(ref)
 
-		err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
-			return handOverObject(ctx, resClient, ref.Name, dropHelmEntries)
+		// The outcome is handOverObject's last error, not RetryOnConflict's:
+		// k8s.io/client-go's retry.OnError (v0.35) takes an error wrapping
+		// context.Canceled or context.DeadlineExceeded for an interrupted
+		// wait (wait.Interrupted) and returns the last Conflict instead, nil
+		// when there was none, so an object whose GET or PATCH ctx cut short
+		// would pass as handed over. On every other outcome the two are the
+		// same error.
+		var lastErr error
+
+		_ = retry.RetryOnConflict(retry.DefaultRetry, func() error {
+			lastErr = handOverObject(ctx, resClient, ref.Name, dropHelmEntries)
+			return lastErr
 		})
-		if err != nil {
+
+		if err := lastErr; err != nil {
 			if kube.IsWebhookErr(err) {
 				skipped = append(skipped, fmt.Sprintf("%s %s/%s: %s", gvk.String(), ref.Namespace, ref.Name, err))
 				continue

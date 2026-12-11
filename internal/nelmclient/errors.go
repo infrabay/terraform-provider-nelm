@@ -7,7 +7,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 
-	"github.com/werf/nelm/pkg/action"
+	"github.com/werf/nelm/v2/pkg/action"
 )
 
 // IsReleaseNotFound reports whether err is (or wraps) nelm's
@@ -61,14 +61,11 @@ var clusterUnreachableCauses = []string{
 // IsClusterUnreachable narrowly matches nelm's kube-connectivity-check
 // failure shape (testdata/errors/unreachable_cluster.txt). It is
 // deliberately conservative: on any doubt it returns false so a real error
-// (bad chart ref, bad values, remote chart without the featgate, ...) is
-// never silently misclassified as "cluster unreachable, degrade to
-// Unknown". In particular, a remote chart reference used without
-// featgate.FeatGateRemoteCharts enabled is INDISTINGUISHABLE by error text
-// from a bad local path (both fail with a "load chart: ... stat ...: no
-// such file or directory" error, see testdata/errors/bad_chart_ref.txt and
-// testdata/errors/remote_chart_no_featgate.txt) — this function does not
-// attempt to classify that case at all, by design.
+// (bad chart ref, bad values, ...) is never silently misclassified as
+// "cluster unreachable, degrade to Unknown". The error shapes in
+// testdata/errors were captured with nelm v1 (remote_chart_no_featgate.txt
+// from its remote-charts feature gate, which nelm v2 no longer has; remote
+// charts never reach nelm as references anyway, see fetchChart).
 func IsClusterUnreachable(err error) bool {
 	if err == nil {
 		return false

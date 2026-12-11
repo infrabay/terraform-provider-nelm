@@ -97,9 +97,10 @@ func namespacesChartPath(t *testing.T) string {
 // TF_ACC_TEMP_DIR (or the OS temp directory), the provider is reattached
 // in-process (no CLI configuration or plugin directory needed), and the test
 // binary runs no go command, so a GOCACHE or GOMODCACHE derived from HOME
-// does not matter. A terraform on PATH that is a version-manager shim
-// needing HOME (asdf's, for one) needs TF_ACC_TERRAFORM_PATH set to the real
-// binary. It returns the empty home directory.
+// does not matter. A terraform or tofu on PATH that is a version-manager
+// shim (asdf, mise, aqua) may find its installs through HOME, which this
+// function moves, and then find none: point TF_ACC_TERRAFORM_PATH at the
+// real binary. It returns the empty home directory.
 func clearKubeEnv(t *testing.T) string {
 	t.Helper()
 
@@ -402,13 +403,14 @@ func TestAccTemplateDataSource_Offline(t *testing.T) {
 		Steps: []resource.TestStep{
 			{
 				// Defaults: hooks (the test one too) and the regular
-				// objects in nelm's order, the CRD only in crds, the
-				// chart's own values, a first install.
+				// objects in nelm's order (by kind, API group, version,
+				// namespace and name, hooks among the rest), the CRD only in
+				// crds, the chart's own values, a first install.
 				Config: cfg(""),
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.ExpectKnownValue(templateAddr, tfjsonpath.New("id"), knownvalue.StringExact("default/"+name)),
 					statecheck.ExpectKnownValue(templateAddr, tfjsonpath.New("namespace"), knownvalue.StringExact("default")),
-					statecheck.ExpectKnownValue(templateAddr, tfjsonpath.New("manifest"), expectSources(hooksDoc, hooksDoc, subDoc, configDoc, secretDoc)),
+					statecheck.ExpectKnownValue(templateAddr, tfjsonpath.New("manifest"), expectSources(hooksDoc, subDoc, configDoc, hooksDoc, secretDoc)),
 					statecheck.ExpectKnownValue(templateAddr, tfjsonpath.New("manifests"), knownvalue.MapExact(map[string]knownvalue.Check{
 						"templates/hooks.yaml":                expectSources(hooksDoc, hooksDoc),
 						"charts/sub/templates/configmap.yaml": knownvalue.StringExact(subManifest(name, "default")),
@@ -438,7 +440,7 @@ func TestAccTemplateDataSource_Offline(t *testing.T) {
 `, sensitiveValue)),
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.ExpectKnownValue(templateAddr, tfjsonpath.New("id"), knownvalue.StringExact("tmpl-ns/"+name)),
-					statecheck.ExpectKnownValue(templateAddr, tfjsonpath.New("manifest"), expectSources(hooksDoc, hooksDoc, subDoc, configDoc, secretDoc)),
+					statecheck.ExpectKnownValue(templateAddr, tfjsonpath.New("manifest"), expectSources(hooksDoc, subDoc, configDoc, hooksDoc, secretDoc)),
 					manifests("templates/configmap.yaml", expectData("ConfigMap", map[string]string{
 						"message":      "from values",
 						"kubeVersion":  "v1.30.0",

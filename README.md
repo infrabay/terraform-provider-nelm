@@ -133,4 +133,6 @@ moving releases off `helm_release`.
 
 ## License
 
-[Mozilla Public License 2.0](./LICENSE).
+[Mozilla Public License 2.0](./LICENSE), except two files of code
+copied from Nelm and Helm, which keep their Apache License 2.0: see
+[`THIRD_PARTY_NOTICES`](./THIRD_PARTY_NOTICES).

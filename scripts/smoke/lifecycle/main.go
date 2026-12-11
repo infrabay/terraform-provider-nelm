@@ -22,7 +22,7 @@
 // PROVENANCE NOTE (see scripts/smoke/README.md for the full explanation): the
 // "release plan install" / "release install" steps below shell out to a nelm
 // CLI binary (set via $SMOKE_NELM_BIN) instead of calling
-// github.com/werf/nelm/pkg/action in-process, because at capture time this
+// github.com/werf/nelm/v2/pkg/action in-process, because at capture time this
 // module's go.sum lacked transitive-dependency entries for that package (see
 // smokelib/exec.go's doc comment for the full story). Only the mutating CLI
 // calls are worked around this way; every other line of this program
@@ -46,7 +46,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/werf/nelm/pkg/plan"
+	"github.com/werf/nelm/v2/pkg/action"
 
 	"github.com/infrabay/terraform-provider-nelm/scripts/smoke/smokelib"
 )
@@ -156,7 +156,7 @@ func main() {
 // returns both the decoded artifact and the still-on-disk raw artifact path
 // (the temp dir is only cleaned up by main()'s deferred RemoveAll, so the
 // raw file is available for saveArtifact to copy from).
-func runPlan(ctx context.Context, label, chart, releaseName, namespace, tempRoot string, valuesSet []string) (*plan.PlanArtifact, string) {
+func runPlan(ctx context.Context, label, chart, releaseName, namespace, tempRoot string, valuesSet []string) (*action.PlanArtifact, string) {
 	opDir := filepath.Join(tempRoot, label)
 	if err := os.MkdirAll(opDir, 0o700); err != nil {
 		panic(err)
@@ -194,7 +194,7 @@ func runPlan(ctx context.Context, label, chart, releaseName, namespace, tempRoot
 	return artifact, artifactPath
 }
 
-func saveArtifact(artifact *plan.PlanArtifact, rawPath, sub, label string) {
+func saveArtifact(artifact *action.PlanArtifact, rawPath, sub, label string) {
 	dir := smokelib.FixtureDir(sub)
 	smokelib.CopyFile(rawPath, filepath.Join(dir, label+".artifact.json.gz"))
 	smokelib.WriteFile(filepath.Join(dir, label+".decoded.json"), smokelib.MarshalIndent(smokelib.Decode(artifact)))

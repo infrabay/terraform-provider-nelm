@@ -44,7 +44,7 @@ import (
 // exists in the current working directory — that classification would
 // silently change out from under a long-lived provider process whose cwd is
 // not the chart's original directory (testdata/errors/bad_chart_ref.txt /
-// remote_chart_no_featgate.txt capture nelm's resulting errors when this
+// remote_chart_no_featgate.txt capture nelm v1's resulting errors when this
 // happens unintentionally). To avoid ever handing nelm an ambiguous bare
 // relative name that was actually meant to be a local chart, this function
 // absolutizes any relative reference that currently resolves to something on

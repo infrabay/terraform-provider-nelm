@@ -35,7 +35,7 @@ type nelmProvider struct {
 }
 
 // providerModel mirrors the schema in Schema below. Every field maps onto
-// github.com/werf/nelm/pkg/common.KubeConnectionOptions via nelmclient.Config
+// github.com/werf/nelm/v2/pkg/common.KubeConnectionOptions via nelmclient.Config
 // / nelmclient.Client.toKubeConnectionOptions.
 type providerModel struct {
 	KubeConfigPaths    types.List   `tfsdk:"kube_config_paths"`

@@ -8,6 +8,11 @@ hand-written; every file there was produced by running one of these
 programs and is reproducible by re-running the exact command recorded
 below.
 
+The fixtures were captured with Nelm v1 (a v1.26.2 CLI, see
+[Fixture provenance](#fixture-provenance)); the harness itself now builds
+against Nelm v2 (see [Nelm v2](#nelm-v2)). The provenance note and the
+fixture sections describe the Nelm v1 captures as they were run.
+
 ## Cluster safety (read this first)
 
 A developer's kubectl current-context may well point at a remote or
@@ -40,7 +45,7 @@ All captures in this document were run against `orbstack`
 (UTC timestamps below are the exact `PlanArtifact.timestamp` / capture
 time recorded by each fixture). No other kube-context was ever contacted.
 
-## Provenance note: why a CLI subprocess, not `pkg/action` in-process
+## Provenance note (Nelm v1 captures): why a CLI subprocess, not `pkg/action` in-process
 
 At capture time, this module's `go.sum` was missing entries for three
 transitive dependencies of `github.com/werf/nelm/pkg/action`
@@ -91,6 +96,21 @@ The provider itself (`internal/nelmclient/actions.go`) calls the same
 `pkg/action` functions in-process; the `go.sum` gap above only affected
 the module at capture time.
 
+## Nelm v2
+
+The provider now builds against `github.com/werf/nelm/v2` (v2.4.0), and so
+does this harness: its in-process reads (`action.ReadPlanArtifact`,
+`spec.CleanUnstruct`, `pkg/kube`) use Nelm v2's packages, and
+`go vet -tags smoke ./scripts/...` checks that it compiles. The fixtures
+under `testdata/` were captured with the Nelm v1 CLIs recorded below and
+were not re-captured: the unit tests that read them check what the
+provider does with Nelm's types, not Nelm v2's own answers. A re-capture
+needs a Nelm v2 CLI in `SMOKE_NELM_BIN` (Nelm v2 writes a plan artifact
+only for `--save-plan`, which every capture passes). `errorshapes`'
+capture (3) no longer applies: Nelm v2 has no remote-charts feature gate
+and downloads the reference, and the provider never passes Nelm a remote
+reference anyway.
+
 ## Harness layout
 
 - `guard.sh` — bash orbstack assertion (see above).
@@ -137,7 +157,8 @@ lifecycle deliberately leaves alive) — see each file's doc comment.
 
 ## Fixture provenance
 
-nelm Go library: `github.com/werf/nelm v1.26.2` (per `go.mod`).
+nelm Go library: `github.com/werf/nelm v1.26.2` (per `go.mod` at capture
+time; the module now requires `github.com/werf/nelm/v2` v2.4.0).
 nelm CLI binary used for all mutating/planning calls: built from local
 checkout `git describe` = `v1.26.2-2-gda9a86a` (see provenance note above).
 helm CLI: `v4.2.3+g43e8b7f`. Cluster: `orbstack`
@@ -207,10 +228,11 @@ inside the decoded artifact (`/data/plan/operations/*/config/release/config/secr
 `/data/releaseInfos/0/release/config/secret/password` — all the raw Helm
 values map, stored verbatim) plus base64-encoded (not encrypted — trivially
 reversible) in the rendered Secret's `data.password` field. This is exactly
-what justifies CONTRACTS.md's plan-artifact temp-file/delete-in-same-frame
-policy. `resource.GetSensitiveInfo` confirms: Secret defaults to
-`IsSensitive=true SensitivePaths=["$$HIDE_ALL$$"]` (nelm's V1 default,
-global `FeatGateFieldSensitive` off per CONTRACTS.md); the
+why the provider never writes a plan artifact file: with Nelm v2 it takes
+the plan from `action.ReleasePlanInstall` in memory (CONTRACTS.md).
+`resource.GetSensitiveInfo` confirms: Secret defaults to
+`IsSensitive=true SensitivePaths=["$$HIDE_ALL$$"]` (Nelm v1's default with
+its `field-sensitive` gate off, which Nelm v2 made unconditional); the
 `werf.io/sensitive-paths`-annotated ConfigMap gets
 `IsSensitive=true SensitivePaths=["data.message"]` — confirming
 annotation-driven path redaction works on any kind, not just Secret.

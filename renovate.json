@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Extends the org preset local>infrabay/renovate (grouped Go minor/patch and GitHub Actions updates, pinned action digests, and the `# renovate:`-annotated *_VERSION tool pins in the workflows: golangci-lint, govulncheck, tfplugindocs). This file adds the nelm rules: github.com/werf/nelm follows nelm's trdl STABLE channel (not the Go proxy's latest, which is effectively alpha), k8s.io/* and github.com/werf/kubedog get no standalone updates (a nelm bump moves them through go mod tidy), and custom-manager go.mod bumps run `go mod tidy` with a Go installed on demand (postUpgradeTasks need the self-hosted Renovate in infrabay/renovate, which allows exactly that command).",
+  "description": "Extends the org preset local>infrabay/renovate (grouped Go minor/patch and GitHub Actions updates, pinned action digests, and the `# renovate:`-annotated *_VERSION tool pins in the workflows: golangci-lint, govulncheck, tfplugindocs). This file adds the nelm rules: github.com/werf/nelm/v2 follows the STABLE channel of nelm's trdl group \"2\" (not the Go proxy's latest, which is effectively alpha), k8s.io/* and github.com/werf/kubedog get no standalone updates (a nelm bump moves them through go mod tidy), and custom-manager go.mod bumps run `go mod tidy` with a Go installed on demand (postUpgradeTasks need the self-hosted Renovate in infrabay/renovate, which allows exactly that command).",
   "extends": [
     "local>infrabay/renovate"
   ],
@@ -9,33 +9,34 @@
       "defaultRegistryUrlTemplate": "https://raw.githubusercontent.com/werf/nelm/main/trdl_channels.yaml",
       "format": "yaml",
       "transformTemplates": [
-        "{ \"releases\": [ { \"version\": groups[name=\"1\"].channels[name=\"stable\"].version } ] }"
+        "{ \"releases\": [ { \"version\": groups[name=\"2\"].channels[name=\"stable\"].version } ] }"
       ]
     }
   },
   "customManagers": [
     {
       "customType": "regex",
-      "description": "Bump github.com/werf/nelm in go.mod to whatever version nelm's STABLE trdl channel points to",
+      "description": "Bump github.com/werf/nelm/v2 in go.mod to whatever version the STABLE channel of nelm's trdl group 2 points to",
       "managerFilePatterns": [
         "/^go\\.mod$/"
       ],
       "matchStrings": [
-        "github\\.com/werf/nelm v(?<currentValue>\\S+)"
+        "github\\.com/werf/nelm/v2 v(?<currentValue>\\S+)"
       ],
-      "depNameTemplate": "github.com/werf/nelm",
+      "depNameTemplate": "github.com/werf/nelm/v2",
       "datasourceTemplate": "custom.nelm-stable",
       "versioningTemplate": "semver"
     }
   ],
   "packageRules": [
     {
-      "description": "gomod manager must NOT touch nelm (the proxy's latest is the alpha channel; the custom manager above owns it) nor the k8s.io modules and kubedog (pinned by nelm; a nelm bump moves them through go mod tidy). Renovate's kubedog digest update follows kubedog's default branch, the nelm 2.x line that requires newer k8s.io modules, while nelm 1.x pins commits from kubedog branch `0` (#49 pulled client-go 0.35 under nelm 1.32.0 that way)",
+      "description": "gomod manager must NOT touch nelm (the proxy's latest is the alpha channel; the custom manager above owns it) nor the k8s.io modules and kubedog (pinned by nelm; a nelm bump moves them through go mod tidy). kubedog follows nelm's pin: a Renovate digest update tracks the head of kubedog's default branch (the nelm 2.x line), which moves past the commit nelm pins between nelm releases, and because the higher requirement wins, go.mod would then stay ahead of nelm's pin through later nelm bumps until nelm catches up",
       "matchManagers": [
         "gomod"
       ],
       "matchPackageNames": [
         "github.com/werf/nelm",
+        "github.com/werf/nelm/v2",
         "github.com/werf/kubedog",
         "k8s.io/**",
         "sigs.k8s.io/**"
@@ -53,8 +54,11 @@
       ],
       "automerge": false,
       "prBodyNotes": [
-        "⚠️ Check [werf/nelm#831](https://github.com/werf/nelm/issues/831) (fixed by werf/nelm#837 on nelm main/2.x only): if this 1.x version includes a backport of that fix, remove the identity-only hand-over workaround (see `HandOverHelmProviderFieldManagers` in `internal/nelmclient/fieldmanagers.go`) and its entry in `docs/guides/known-limitations.md`.",
-        "⚠️ Check [werf/nelm#858](https://github.com/werf/nelm/issues/858) (a CustomResourceDefinition or Namespace with a `succeeded` delete policy makes nelm panic; not fixed in v1.32.0): if this version includes the fix, remove the entry \"A CRD or Namespace with a `succeeded` delete policy crashes the provider\" from `docs/guides/known-limitations.md`; if it does not, update its last sentence (the versions that panic, and whether a fix exists upstream)."
+        "⚠️ Check [werf/nelm#831](https://github.com/werf/nelm/issues/831) (fixed by werf/nelm#837 on nelm main after v2.4.0, expected in v2.5.0): if this version includes that fix, remove the identity-only hand-over workaround (see `HandOverHelmProviderFieldManagers` in `internal/nelmclient/fieldmanagers.go`) and its entry in `docs/guides/known-limitations.md`.",
+        "⚠️ Check [werf/nelm#848](https://github.com/werf/nelm/pull/848) (not in v2.4.0, expected in v2.5.0, release PR werf/nelm#849): if this version includes that fix, remove the `wait = false` warning: `internal/provider/release_failed_delete.go`, the `deployRuns` block in `ModifyPlan` (`internal/provider/release_plan.go`), `internal/provider/release_failed_delete_test.go`, and its entries in `CHANGELOG.md`, `docs/guides/known-limitations.md` and `docs/resources/release.md`.",
+        "⚠️ Re-check the code copied from nelm against this version: `localChartFiles` (`internal/nelmclient/localchartfiles.go`, from `pkg/helm/pkg/chart/loader/load_dependencies.go` `getFilesFromLocalFilesystem`) and `newRegistryClient` (`internal/nelmclient/registryclient.go`, from `pkg/action/chart_pack.go` `newChartRegistryClient`/`newChartRepoRegistryClient`). Port any change, and update the version and modification lines in their headers and in `THIRD_PARTY_NOTICES`.",
+        "⚠️ Review every option nelm adds or whose default changes in `ReleaseInstallOptions`, `ReleasePlanInstallOptions`, `ReleaseUninstallOptions`, `ChartRenderOptions` and the shared option structs, and every new feature gate: pin each to the provider's behaviour (`internal/nelmclient/actions.go`, `render.go`, `bootstrap.go`, checked by `options_test.go`) or document it in `CHANGELOG.md` and `docs/guides/known-limitations.md`.",
+        "⚠️ Check [werf/nelm#858](https://github.com/werf/nelm/issues/858) (a CustomResourceDefinition or Namespace with a `succeeded` delete policy makes nelm panic; not fixed in v2.4.0): if this version includes the fix, remove the entry \"A CRD or Namespace with a `succeeded` delete policy crashes the provider\" from `docs/guides/known-limitations.md`; if it does not, update its last sentence (the version that panics, and whether a fix exists upstream)."
       ],
       "postUpgradeTasks": {
         "commands": [

@@ -5,7 +5,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
-	"github.com/werf/nelm/pkg/plan"
+	"github.com/werf/nelm/v2/pkg/plan"
 )
 
 // Warning is a non-fatal condition surfaced while building the "resources"

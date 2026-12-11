@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/werf/nelm/pkg/action"
+	"github.com/werf/nelm/v2/pkg/action"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
